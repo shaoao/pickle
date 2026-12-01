@@ -269,6 +269,7 @@ type app struct {
 	swipeAt             time.Time // the last trackpad scroll of the swipe on the stage
 	sheet               *sheet    // the comments open beside the video, or nil
 	sheetLast           *sheet    // as of the last frame, so a new one slides in
+	liveUsers           map[string]bool // accounts seen live, by name and by ID, for their ring
 	group               groupPreview
 	picViewer           picViewer
 	liveChat            *liveRoomView
@@ -338,6 +339,8 @@ type app struct {
 	qualityOpen bool    // the bar's menus
 	speedOpen   bool
 	volumeOpen  bool
+	volumePanelHover bool // the pointer is on the volume slider's panel
+	volumeDrag  bool // the volume slider is being dragged, which keeps it showing
 	pip         *mygo.Window // 小窗, which shows the current video over other windows
 	pipOn       bool
 	alwaysOnTop bool    // 窗口置顶: session-only, resets to false on restart
@@ -1381,35 +1384,58 @@ func (a *app) openMix(p *page, v dy.Video) {
 		a.showMix(q)
 		return
 	}
+	var from *slot
+	if p != nil && p.idx >= 0 && p.idx < len(p.list) && p.list[p.idx].v.ID == v.ID {
+		from = p.list[p.idx]
+	}
 	q := &page{title: "合集：" + v.Mix.Name, next: a.c.MixVideos(v.Mix.ID), mixID: v.Mix.ID, mixName: v.Mix.Name}
 	q.playing = true
 	if v.Mix.Episode > 0 {
 		q.idx = v.Mix.Episode - 1
 	}
 	a.open(q)
+	if len(q.list) == 0 && from != nil {
+		// The series is still coming: the episode on screen is the one we
+		// came from, whose comments and their count are here already.
+		a.mixSheet(q, from)
+		a.fill()
+		return
+	}
 	a.showMix(q)
 }
 
 // showMix opens the 合集 tab beside the video, its list the page's episodes.
 func (a *app) showMix(q *page) {
-	var v dy.Video
+	var s *slot
 	switch {
 	case q.idx >= 0 && q.idx < len(q.list):
-		v = q.list[q.idx].v
+		s = q.list[q.idx]
 	case len(q.list) > 0:
-		v = q.list[0].v
+		s = q.list[0]
 	}
-	a.sheet = a.mixSheet(q, v)
+	if s == nil {
+		return
+	}
+	a.mixSheet(q, s)
 	a.fill()
 }
 
-// mixSheet is the comments panel of an episode, opened on the 合集 tab.
-func (a *app) mixSheet(q *page, v dy.Video) *sheet {
-	sh := &sheet{mixPage: q, mixTab: true, v: v, total: v.Comments}
-	if a.c != nil && v.ID != "" {
-		sh.next = a.c.Comments(v.ID)
-	} else {
-		sh.done = true
+// mixSheet is the comments panel of an episode, opened on the 合集 tab: the
+// comments of the slot's own video, so that the tab counts what the video
+// counts rather than what the series list, which has no counts, says.
+func (a *app) mixSheet(q *page, s *slot) *sheet {
+	if s == nil {
+		return nil
+	}
+	shown := a.sheet != nil
+	a.comments(s) // the panel of that video, comments and all
+	sh := a.sheet
+	if sh == nil {
+		return nil
+	}
+	sh.mixPage, sh.mixTab = q, true
+	if !shown { // not beside the video already: it slides in
+		sh.enter = true
 	}
 	return sh
 }
@@ -1424,7 +1450,7 @@ func (a *app) playMix(q *page, i int) {
 		a.slide = &slide{n: a.slides, from: q.list[q.idx].v.Poster, to: q.list[i], dir: 1}
 	}
 	q.idx, q.playing, a.paused = i, true, false
-	a.sheet = a.mixSheet(q, q.list[i].v)
+	a.mixSheet(q, q.list[i])
 	a.fill()
 }
 
@@ -1872,6 +1898,7 @@ func (a *app) fill() {
 		return
 	}
 	p := a.cur()
+	a.markLive(p)
 	if f := p.from; f != nil {
 		if f.gen == p.fromGen {
 			if len(p.list) < len(f.list) {
@@ -2202,10 +2229,30 @@ func (a *app) prepare(s *slot) {
 			if i > 0 {
 				warm = nil // only the first attempt takes the warmed asset
 			}
-			pl, err = a.build(ctx, v, q, resume, from, warm)
+			// 智能 leans on loading before sharpness: the sharpest has a
+			// short leash, after which the next one down opens at once
+			// rather than leaving the video black until it gives up.
+			actx := ctx
+			var leash *time.Timer
+			var drop context.CancelFunc
+			if i == 0 && len(steps) > 1 && ctx.Err() == nil {
+				actx, drop = context.WithCancel(ctx)
+				leash = time.AfterFunc(smartLeash, drop)
+			}
+			pl, err = a.build(actx, v, q, resume, from, warm)
+			if leash != nil {
+				leash.Stop() // it played: the player keeps actx, drop never runs
+			}
+			if err == nil && actx.Err() != nil {
+				pl.close() // opened too late, its context gone: the next one down
+				err = actx.Err()
+			}
 			if err == nil {
 				usedQ = q
 				break
+			}
+			if drop != nil {
+				drop()
 			}
 			if ctx.Err() != nil {
 				break
@@ -2356,6 +2403,11 @@ func finestQuality(v dy.Video) (dy.Quality, bool) {
 	}
 	return best, best.URL != ""
 }
+
+// smartLeash is how long 智能 gives the sharpest stream to open before it
+// takes the next one down instead: playing soon matters more than playing
+// at the very best, which still wins whenever it can open in time.
+const smartLeash = 2500 * time.Millisecond
 
 // autoQualitySteps is the order 智能 tries: the finest first, then each lower
 // step, as far as the video goes.
@@ -2739,10 +2791,11 @@ func (a *app) step(d int) {
 	}
 	switch {
 	case mixPage:
-		a.sheet = a.mixSheet(p, p.list[i].v)
-		a.sheet.mixTab = mixTab
-		if !mixTab && len(a.sheet.items) == 0 {
-			a.moreComments(a.sheet)
+		if sh := a.mixSheet(p, p.list[i]); sh != nil {
+			sh.mixTab = mixTab
+			if !mixTab && len(sh.items) == 0 {
+				a.moreComments(sh)
+			}
 		}
 	case keepSheet:
 		a.followSheet(p.list[i], relatedTab)

@@ -349,7 +349,7 @@ func (a *app) danmakuBadge(n int) *dmBadge {
 	b.l = ui.ShapeRichText([]ui.Span{
 		{Text: "×", Size: size * 0.62, Weight: 800, Italic: true, Color: b.ink},
 		{Text: strconv.Itoa(n), Size: size * 0.84, Weight: 900, Italic: true, Color: b.ink},
-	}, ui.Font{Size: size * 0.84, Weight: 900}, 0)
+	}, ui.Font{Family: appFont, Size: size * 0.84, Weight: 900}, 0)
 	b.lw, b.lh = b.l.Size()
 	b.h = size * 1.02
 	b.w = b.lw + b.h*0.62
@@ -974,7 +974,9 @@ func (a *app) danmakuText(text string) *dmShaped {
 		sp.Color, sp.Shadow = white, shadow
 		spans[i] = sp
 	}
-	font := ui.Font{Size: st.Size, Weight: st.Weight}
+	// the system font, which sets 弹幕 in the face the rest of the window
+	// wears rather than the one the shaping falls back to (2026-12-02)
+	font := ui.Font{Family: appFont, Size: st.Size, Weight: st.Weight}
 	l := ui.ShapeRichText(spans, font, 0)
 	var outline *ui.TextLayout
 	if len(offsets) > 0 {

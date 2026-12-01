@@ -678,18 +678,61 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 // avatar is an account's picture in a circle, or its name's first character
 // while it loads, in p's colors: vid's over a video.
 func (a *app) avatar(c *ui.Context, p palette, url, name string, size float32) {
+	live := a.isLiveUser(name)
 	box := ui.Box(c).Size(size, size).Radius(size / 2).Clip().Background(p.press).Center()
+	if live { // a ring that breathes, so a live face reads at a glance
+		t := box.Loop("live-pulse", 1600*time.Millisecond, ui.EaseInOut)
+		box.Border(max(1.5, size*0.055), liveAccent.Alpha(0.5+0.5*float32(t)))
+	}
 	box.Children(func() {
 		if bmp := a.img.getSized(url, avatarEdge); bmp != nil {
 			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
-			return
+		} else {
+			ch := "?"
+			if r := []rune(name); len(r) > 0 {
+				ch = strings.ToUpper(string(r[0]))
+			}
+			ui.Text(c, ch).FontSize(size * 0.44).FontWeight(600).TextColor(p.muted)
 		}
-		ch := "?"
-		if r := []rune(name); len(r) > 0 {
-			ch = strings.ToUpper(string(r[0]))
+		if live {
+			h := min(max(size*0.28, 10), 15)
+			ui.Row(c).Absolute().Top(size * 0.06).Left(0).Right(0).Center().Children(func() {
+				ui.Row(c).Height(h).Padding(0, h*0.3, 0, h*0.3).Radius(h/2).Center().Background(liveAccent).
+					Children(func() {
+						ui.Text(c, "Live").FontSize(max(h*0.58, 7.5)).FontWeight(700).TextColor(white).SingleLine()
+					})
+			})
 		}
-		ui.Text(c, ch).FontSize(size * 0.44).FontWeight(600).TextColor(p.muted)
 	})
+}
+
+// isLiveUser reports whether the account name is one known to be live: a
+// room in the feeds, whose author it is (liveUsers).
+func (a *app) isLiveUser(name string) bool {
+	return name != "" && a.liveUsers[name]
+}
+
+// markLive notes the authors of the rooms in p's videos, so that their faces
+// wear the live ring wherever they show, not only in the room itself.
+func (a *app) markLive(p *page) {
+	if p == nil {
+		return
+	}
+	for _, s := range p.list {
+		v := s.v
+		if v.Live == nil || v.Live.Ended {
+			continue
+		}
+		for _, n := range []string{v.Author, v.Live.OwnerID, v.AuthorID} {
+			if n == "" {
+				continue
+			}
+			if a.liveUsers == nil {
+				a.liveUsers = map[string]bool{}
+			}
+			a.liveUsers[n] = true
+		}
+	}
 }
 
 // topBar holds the way back with the page's name, and the search field in
@@ -949,7 +992,15 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot) ui.Element {
 		if b.Hovered() {
 			title.TextColor(pal.strong)
 		}
-		ui.Text(c, byline(v)).FontSize(12).TextColor(pal.faint).SingleLine()
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
+			if v.Live == nil {
+				ui.Text(c, "· " + ago(v.Created, time.Now())).FontSize(12).TextColor(pal.faint).SingleLine().Margin(0, 0, 0, 6)
+			}
+			if tag.Clicked() {
+				a.openAuthor(p, v.Author, v.AuthorID)
+			}
+		})
 	})
 	if b.Hovered() {
 		a.img.get(v.Poster) // what the stage shows until the video does, there as it is clicked
@@ -986,7 +1037,16 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		}
 		ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Padding(60, 18, 16, 18).Gap(6).
 			Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.6), 180).Children(func() {
-			ui.Text(c, byline(v)).FontSize(15).FontWeight(700).TextColor(white)
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				tag := a.authorTag(c, v, 15, white, ui.Hex("#f9cc66"))
+				if v.Live == nil {
+					ui.Text(c, "· " + ago(v.Created, time.Now())).FontSize(15).FontWeight(700).
+						TextColor(ui.RGBA(255, 255, 255, 0.8)).Margin(0, 0, 0, 6).SingleLine()
+				}
+				if tag.Clicked() {
+					a.openAuthor(p, v.Author, v.AuthorID)
+				}
+			})
 			ui.Text(c, v.Desc).FontSize(13.5).TextColor(ui.RGBA(255, 255, 255, 0.85)).MaxLines(2)
 		})
 	})
@@ -1915,18 +1975,29 @@ func barMenu(c *ui.Context, key string, anchor ui.Element, open *bool, width flo
 
 // choice is an item of a bar's menu, marked while chosen.
 func choice(c *ui.Context, label string, on bool) ui.Element {
-	b := ui.ButtonBase(c.Key(label)).Role(ui.RoleMenuItemRadio).Checked(on).Label(label).Height(30).PaddingX(10).Radius(7).
+	return choiceWith(c, label, label, "", on)
+}
+
+// choiceWith is choice, its label followed by a hint in smaller print, as
+// what 智能 settled on beside it.
+func choiceWith(c *ui.Context, key, label, hint string, on bool) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).Role(ui.RoleMenuItemRadio).Checked(on).Label(label).Height(30).PaddingX(10).Radius(7).
 		AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
 	if b.Hovered() || b.FocusVisible() {
 		b.Background(vid.press)
 	}
 	return b.Children(func() {
 		ui.Text(c, label).FontSize(13).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, vid.accent, vid.text))
+		if hint != "" {
+			ui.Text(c, hint).FontSize(10.5).TextColor(ui.RGBA(255, 255, 255, 0.4)).Margin(0, 0, 0, 6)
+		}
 	})
 }
 
 // qualityMenu chooses the definition: Douyin's pick (智能), or one the
-// video or live room comes in.
+// video or live room comes in. The chip and the mark say what was chosen,
+// not what the choice settled on, so 智能 reads as 智能 however sharp the
+// stream it picked; what it picked shows beside it in the menu.
 func (a *app) qualityMenu(c *ui.Context, s *slot) {
 	live := s.v.Live != nil
 	cur := a.quality
@@ -1936,7 +2007,6 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 	if cur == "" {
 		cur = "智能"
 	}
-	shown := cur
 	if live && cur != "智能" && len(s.v.Qualities) > 0 {
 		found := false
 		for _, q := range s.v.Qualities {
@@ -1946,19 +2016,16 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 			}
 		}
 		if !found {
-			shown = "智能"
+			cur = "智能"
 		}
 	}
-	if !live { // what this video plays in, as 1080P with 4K chosen where it has none
-		shown = videoQuality(s.v, cur).Name
-		if (cur == "" || cur == "智能") && s.streamQ != "" {
-			shown = s.streamQ // what the automatic pick settled on
-		}
-		if shown == "" {
-			shown = "智能"
+	shown := cur
+	if !live && cur != "" && cur != "智能" {
+		if q := videoQuality(s.v, cur); q.Name != "" && q.Name != cur {
+			shown = q.Name // that quality and no other: what it plays in instead
 		}
 	}
-	b := chip(c.Key("quality"), shown, shown != "智能")
+	b := chip(c.Key("quality"), shown, true)
 	b.Label("清晰度：" + shown)
 	if b.Clicked() {
 		a.qualityOpen = !a.qualityOpen
@@ -1971,9 +2038,13 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 			}
 		}
 		for _, n := range names {
-			if choice(c, n, n == shown).Clicked() {
+			hint := ""
+			if n == "智能" && !live && s.streamQ != "" && s.streamQ != "智能" {
+				hint = s.streamQ
+			}
+			if choiceWith(c, n, n, hint, n == cur).Clicked() {
 				a.qualityOpen = false
-				if n != shown || (live && n != cur) {
+				if n != cur {
 					if live {
 						a.setLiveQuality(n)
 					} else {
@@ -2008,44 +2079,53 @@ func (a *app) speedMenu(c *ui.Context) {
 	})
 }
 
-// volumeButton shows the volume, muted or not; a click opens a slider, with
-// a button that mutes and unmutes under it.
+// volumeButton shows the volume, muted or not. It opens its slider while the
+// pointer is on it or on the slider, and the speaker itself mutes on a
+// press, so that the bar has no second speaker in a popup to reach for
+// (2026-12-02).
 func (a *app) volumeButton(c *ui.Context) {
 	icon := iconVolume
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	b := iconButton(c.Key("volume"), icon, 17, white, "音量")
+	b := iconButton(c.Key("volume"), icon, 17, white, onOff(a.muted, "取消静音", "静音"))
 	if b.Clicked() {
-		a.volumeOpen = !a.volumeOpen
+		if a.volume == 0 {
+			a.volume = 0.5
+		}
+		a.setVolume(a.volume, !a.muted)
 	}
-	barMenu(c, "volume-menu", b, &a.volumeOpen, 48, func() {
-		ui.Text(c, fmt.Sprint(int(math.Round(a.loudness()*100)))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		const knob, track = 14, 4
-		v := a.volume
-		if a.muted {
-			v = 0
-		}
-		sl := ui.SliderBase(c.Key("volume-slider"), &v, 0, 1).Vertical().Size(knob+12, 110).PaddingY(knob / 2).Step(0.01).
-			AlignSelf(ui.Center).FocusRing(false).Label("音量大小")
-		if sl.Changed() {
-			a.setVolume(v, false)
-		}
-		sl.Draw(func(p *ui.Painter, r ui.Rect) {
-			top, foot := r.Y+knob/2, r.Y+r.H-knob/2
-			x := r.X + (r.W-track)/2
-			y := foot - (foot-top)*float32(v)
-			p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
-			p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, vid.accent, track/2)
-			p.Fill(ui.Rect{X: r.X + (r.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
-		})
-		m := iconButton(c.Key("mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
-		if m.Clicked() {
-			if a.volume == 0 {
-				a.volume = 0.5
+	a.volumeOpen = b.Hovered() || a.volumePanelHover || a.volumeDrag
+	// both are set again below while the panel is built; with it closed
+	// they would otherwise keep it open forever
+	a.volumePanelHover, a.volumeDrag = false, false
+	ui.PopoverBase(c.Key("volume-menu"), b, &a.volumeOpen, func(panel ui.Element) {
+		a.volumePanelHover = panel.Hovered()
+		panel.AttachTo(b, ui.AnchorTop, ui.AnchorBottom).Padding(6).Gap(2).Width(48).Radius(10).
+			Background(ui.Hex("#2b2b2e")).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.4)).
+			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.96, Y: 4}, Exit: &ui.Motion{Scale: 0.98}})
+		panel.Children(func() {
+			ui.Text(c, fmt.Sprint(int(math.Round(a.loudness()*100)))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center)
+			const knob, track = 14, 4
+			v := a.volume
+			if a.muted {
+				v = 0
 			}
-			a.setVolume(a.volume, !a.muted)
-		}
+			sl := ui.SliderBase(c.Key("volume-slider"), &v, 0, 1).Vertical().Size(knob+12, 110).PaddingY(knob / 2).Step(0.01).
+				AlignSelf(ui.Center).FocusRing(false).Label("音量大小")
+			a.volumeDrag = sl.Dragging()
+			if sl.Changed() {
+				a.setVolume(v, false)
+			}
+			sl.Draw(func(p *ui.Painter, r ui.Rect) {
+				top, foot := r.Y+knob/2, r.Y+r.H-knob/2
+				x := r.X + (r.W-track)/2
+				y := foot - (foot-top)*float32(v)
+				p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
+				p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, vid.accent, track/2)
+				p.Fill(ui.Rect{X: r.X + (r.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
+			})
+		})
 	})
 }
 
@@ -2378,34 +2458,25 @@ func sideW(winW float32) float32 {
 }
 
 // commentPanel is the comments of the video beside it, loaded a page at a time.
+// It slides out from the right edge as it opens and back into it as it
+// closes, the video taking its room the while (2026-12-02).
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	winW, _ := c.Size()
 	panelW := sideW(winW)
-	// The panel slides out from the right edge as it opens rather than
-	// appearing: held off its place by its width at first, it comes in over
-	// a quarter of a second, its right edge leading (2026-12-02).
-	wrap := ui.Row(c.Key("comments-clip")).Width(panelW).Clip().Shrink(0).AlignItems(ui.Stretch)
-	t := float32(1)
-	if sh.enter {
-		if started := ui.Local(wrap, "in-started", func() bool { return false }); !*started {
-			wrap.Jump("in", 0)
-			*started = true
-		}
-		t = wrap.AnimateTo("in", 1, ui.Animation{
-			Duration: 260 * time.Millisecond,
-			Ease:     func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) },
-		})
-		if t >= 0.999 {
-			sh.enter = false
-		}
+	tr := ui.ElementTransition{
+		Duration: 240 * time.Millisecond,
+		Ease:     func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) },
+		Exit:     &ui.Motion{Opacity: 0, X: panelW},
 	}
-	wrap.Children(func() {
-		a.commentPanelBody(c, sh, panelW).Translate((1-t)*panelW, 0)
-	})
+	if sh.enter { // opened just now, rather than put back as it was
+		tr.Enter = &ui.Motion{Opacity: 0, X: panelW}
+	}
+	sh.enter = false
+	a.commentPanelBody(c, sh, panelW).Transition(tr)
 }
 
 // commentPanelBody is the comment panel itself, of the width the panel is
-// given, which the clip above it reveals.
+// given.
 func (a *app) commentPanelBody(c *ui.Context, sh *sheet, panelW float32) ui.Element {
 	return ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
 		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
@@ -2827,7 +2898,11 @@ func (a *app) mixList(c *ui.Context, sh *sheet, panelW float32) {
 			title := fmt.Sprintf("第%d集 · %s", i+1, v.Desc)
 			b := sideRow(c, fmt.Sprintf("mix:%d:%s", i, v.ID), title, true,
 				a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, i == q.idx, func() {
-					ui.Text(c, "@"+v.Author+" · ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
+					tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
+					ui.Text(c, "· ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine().Margin(0, 0, 0, 6)
+					if tag.Clicked() {
+						a.openAuthor(a.cur(), v.Author, v.AuthorID)
+					}
 				})
 			if b.Hovered() {
 				a.img.get(v.Poster)
@@ -2860,7 +2935,11 @@ func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
 	ui.Scroll(c.Key("related-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
 		for i, v := range sh.rel {
 			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, false, func() {
-				ui.Text(c, "@"+v.Author+" · ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
+				tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
+				ui.Text(c, "· ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine().Margin(0, 0, 0, 6)
+				if tag.Clicked() {
+					a.openAuthor(a.cur(), v.Author, v.AuthorID)
+				}
 			})
 			if b.Hovered() {
 				a.img.get(v.Poster) // what the stage shows until the video does
@@ -2990,8 +3069,25 @@ func byline(v dy.Video) string {
 	return "@" + v.Author + " · " + ago(v.Created, time.Now())
 }
 
+// authorTag is "@name", which brightens under the pointer and opens the
+// account when clicked, wherever it is shown: in a card, whose own press
+// plays the video, and in the rows of the side lists. The press on it is
+// the tag's alone, which the card around it leaves be.
+func (a *app) authorTag(c *ui.Context, v dy.Video, size float32, base, hover ui.Color) ui.Element {
+	b := ui.ButtonBase(c.Key("author:" + v.AuthorID + ":" + v.Author)).AlignItems(ui.Center).FocusRing(false).
+		Label("查看 " + v.Author + " 主页").Cursor(ui.CursorPointer)
+	return b.Children(func() {
+		ui.Text(c, "@"+v.Author).FontSize(size).SingleLine().
+			TextColor(b.AnimateColor("fg", onOff(b.Hovered(), hover, base), ui.Animation{Duration: 120 * time.Millisecond}))
+	})
+}
+
 // starColor is a saved video's star, as Douyin's.
 var starColor = ui.Hex("#ffb802")
+
+// liveAccent is the pink Douyin marks a live room with, which rings the face
+// of whoever is live.
+var liveAccent = ui.Hex("#fe2c55")
 
 // onOff is yes when on, else no.
 func onOff[T any](on bool, yes, no T) T {
@@ -3196,23 +3292,45 @@ func iconButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label
 	})
 }
 
-// heartPop is the like heart of the button b: taken, it springs out past its
-// size and settles back, a ring widening and fading round it, as Douyin's
-// does. like is whether the press takes the like rather than takes it back,
-// which pops nothing.
+// heartPop is the like heart of the button b. Taken, it springs out past its
+// size under a soft halo while a thin ring widens round it and fades; taken
+// back, it dips and a ring closes in, quieter (2026-12-02). like says which
+// of the two the press did.
 func heartPop(c *ui.Context, b ui.Element, size float32, color ui.Color, like bool) {
-	if like && b.Clicks() > 0 {
-		b.Jump("heart-pop", 0)
+	key := "heart-pop"
+	if !like {
+		key = "heart-unpop"
 	}
-	q := 1 - b.AnimateTo("heart-pop", 1, ui.Snappy) // 0 at rest, 1 as it is taken, under it as it settles
+	if b.Clicks() > 0 {
+		b.Jump(key, 0)
+	}
+	q := 1 - b.AnimateTo(key, 1, ui.Snappy) // 1 as it is pressed, 0 at rest, under 0 as it settles
+	if q < -0.4 {
+		q = -0.4
+	}
+	scale := float32(1)
+	switch {
+	case like:
+		scale = 1 + 0.5*q
+	case q > 0:
+		scale = 1 - 0.17*q
+	}
 	if q > 0.002 {
-		r := (size + 16) * (1 + 1.1*q)
+		base := size + 14
+		r, alpha := base*(1+0.8*(1-q)), 0.5*q
+		if !like {
+			r, alpha = base*(1-0.18*(1-q)), 0.3*q
+		}
+		if like {
+			h := base * (1.22 + 0.4*(1-q))
+			ui.Box(c).Absolute().Left(((size+16)-h)/2).Top(((size+16)-h)/2).Size(h, h).Radius(999).
+				Background(color.Alpha(0.15 * q)).PassThrough()
+		}
 		ui.Box(c).Absolute().Left(((size+16)-r)/2).Top(((size+16)-r)/2).Size(r, r).Radius(999).
-			Border(1.5, color.Alpha(0.55*q)).PassThrough()
+			Border(1.2, color.Alpha(alpha)).PassThrough()
 	}
-	scale := float32(1 + 0.45*q)
 	if b.Pressed() {
-		scale *= 0.88
+		scale *= 0.9
 	}
 	ui.Icon(c, iconHeartFill).Size(size, size).TextColor(color).Scale(scale, scale).Center()
 }
@@ -3287,7 +3405,7 @@ func fillIcon(paths string) *ui.SVG {
 }
 
 const (
-	heartPath   = `<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>`
+	heartPath   = `<path d="M12 20.5c-.4 0-.8-.1-1.1-.4C8.6 18 2.7 13.2 2.7 8.9 2.7 5.9 5 3.7 7.9 3.7c1.7 0 3.2.8 4.1 2.1.9-1.3 2.4-2.1 4.1-2.1 2.9 0 5.2 2.2 5.2 5.2 0 4.3-5.9 9.1-8.2 11.2-.3.3-.7.4-1.1.4z"/>`
 	pinHeadPath = `<path d="M9 10.76a2 2 0 0 1 -1.11 1.79l-1.78 .9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1 -1v-.76a2 2 0 0 0 -1.11 -1.79l-1.78 -.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1 -1a2 2 0 0 0 0 -4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z"/>`
 )
 
@@ -3296,12 +3414,12 @@ var (
 	iconPause       = fillIcon(`<rect x="5.5" y="4" width="4.5" height="16" rx="1.4"/><rect x="14" y="4" width="4.5" height="16" rx="1.4"/>`)
 	iconHeartFill   = fillIcon(heartPath)
 	iconHeart       = strokeIcon(heartPath)
-	iconStar        = fillIcon(`<path d="M12 2.8l2.8 5.7 6.3.9-4.6 4.4 1.1 6.3L12 17.1l-5.6 3 1.1-6.3L2.9 9.4l6.3-.9z"/>`)
+	iconStar        = fillIcon(`<path d="M12 3.4c.4 0 .8.2 1 .6l2.2 4.5 5 .7c.9.1 1.2 1.2.6 1.8l-3.6 3.5.9 5c.2.9-.8 1.5-1.5 1.1L12 18.9l-4.5 2.3c-.8.4-1.7-.2-1.5-1.1l.9-5L3.2 11c-.6-.6-.3-1.7.6-1.8l5-.7 2.2-4.5c.2-.4.6-.6 1-.6z"/>`)
 	iconSearch      = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`)
 	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
 	iconSpark       = strokeIcon(`<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6 6 2.5 2.5"/><path d="m15.5 15.5 2.5 2.5"/><path d="m6 18 2.5-2.5"/><path d="m15.5 8.5 2.5-2.5"/>`)
 	iconBack        = strokeIcon(`<path d="m15 18-6-6 6-6"/>`)
-	iconComment     = fillIcon(`<path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.6 1.4 4.9 3.6 6.5L5 21.5l4-2c.9.2 1.9.3 3 .3 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/>`)
+	iconComment     = fillIcon(`<path d="M12 3.4c-5.3 0-9.6 3.5-9.6 7.9 0 2.5 1.4 4.7 3.6 6.1l-.8 3.2c-.1.5.4.9.9.7l3.6-1.9c.7.1 1.5.2 2.3.2 5.3 0 9.6-3.5 9.6-7.9S17.3 3.4 12 3.4z"/>`)
 	iconDownload    = strokeIcon(`<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>`)
 	iconCheck       = strokeIcon(`<path d="M20 6 9 17l-5-5"/>`)
 	iconCompass     = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>`)
@@ -3322,9 +3440,9 @@ var (
 	iconExpand      = strokeIcon(`<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>`)
 	iconShrink      = strokeIcon(`<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>`)
 	iconLayers      = strokeIcon(`<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>`)
-	iconShare       = fillIcon(`<path d="M13.5 4.5v3.6C7.2 8.8 3.6 12.7 3 19.5c2.3-3.2 5.4-4.9 10.5-5v3.9L21 11z"/>`)
-	iconHeadphones  = strokeIcon(`<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>`)
-	iconMore        = fillIcon(`<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>`)
+	iconShare       = fillIcon(`<path d="M13.9 3.6c-.7-.7-1.9-.2-1.9.8v2.9C7.1 8 3.2 11.9 2.4 18c-.1.9.9 1.3 1.5.6 1.8-2.2 4.6-3.5 8.1-3.7v2.9c0 1 1.2 1.5 1.9.8l6.6-6.6c.5-.5.5-1.2 0-1.7L13.9 3.6z"/>`)
+	iconHeadphones  = fillIcon(`<path d="M12 3.2c-4.7 0-8.5 3.8-8.5 8.5v4.2c0 1 .8 1.8 1.8 1.8h1.1c1 0 1.8-.8 1.8-1.8v-2.5c0-1-.8-1.8-1.8-1.8H5.3v-.1a6.7 6.7 0 0 1 13.4 0v.1h-1.1c-1 0-1.8.8-1.8 1.8v2.5c0 1 .8 1.8 1.8 1.8h1.1c1 0 1.8-.8 1.8-1.8v-4.2c0-4.7-3.8-8.5-8.5-8.5z"/>`)
+	iconMore        = fillIcon(`<circle cx="5.6" cy="12" r="1.85"/><circle cx="12" cy="12" r="1.85"/><circle cx="18.4" cy="12" r="1.85"/>`)
 	iconLink        = strokeIcon(`<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>`)
 	iconGlobe       = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/>`)
 	iconChat        = strokeIcon(`<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>`)
