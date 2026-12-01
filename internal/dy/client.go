@@ -496,6 +496,7 @@ func liveH264(streamData string) string {
 type Mix struct {
 	ID, Name         string
 	Episode, Updated int // this video's episode, and how many there are so far
+	Plays            int // how often the series has been watched, when Douyin says
 }
 
 // New loads the cookies the login step saved; without them the client is anonymous.
@@ -817,6 +818,7 @@ type aweme struct {
 		Statis struct {
 			Episode int `json:"current_episode"`
 			Updated int `json:"updated_to_episode"`
+			Plays   int `json:"play_vv"`
 		} `json:"statis"`
 	} `json:"mix_info"`
 	Stats struct {
@@ -851,7 +853,8 @@ func videos(list []aweme) []Video {
 		}
 		var mix Mix
 		if a.Mix != nil {
-			mix = Mix{a.Mix.ID, a.Mix.Name, a.Mix.Statis.Episode, a.Mix.Statis.Updated}
+			mix = Mix{ID: a.Mix.ID, Name: a.Mix.Name, Episode: a.Mix.Statis.Episode,
+				Updated: a.Mix.Statis.Updated, Plays: a.Mix.Statis.Plays}
 		}
 		out = append(out, Video{Mix: mix, ID: a.ID, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus, PlayURL: play,
 			W: pa.W, H: pa.H, Size: pa.Size, Duration: time.Duration(a.Video.Duration) * time.Millisecond,

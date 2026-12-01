@@ -367,6 +367,11 @@ func (c *Client) SetSaved(id string, on bool) error {
 	return c.write("/aweme/v1/web/aweme/collect/", fmt.Sprintf("action=%d&aweme_id=%s&aweme_type=0", b2i(on), id))
 }
 
+// SetMixSaved saves the series with the given ID (收藏合集), or takes it out.
+func (c *Client) SetMixSaved(id string, on bool) error {
+	return c.write("/aweme/v1/web/mix/collect/", fmt.Sprintf("action=%d&mix_id=%s", b2i(on), id))
+}
+
 // SetFollowed follows or unfollows a user (type 1 follows, 0 unfollows) through
 // the logged-in WebView page and returns the resulting follow_status (0, 1, or 2).
 func (c *Client) SetFollowed(uid, secUID string, on bool) (int, error) {

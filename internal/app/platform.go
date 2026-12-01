@@ -333,6 +333,7 @@ func (a *app) swapVideoState(toTikTok bool) {
 		tt := a.tt
 		a.setLiked = tt.SetLiked
 		a.setSaved = tt.SetSaved
+		a.setMixSaved = nil // TikTok has no 合集
 		a.setFollowed = tt.SetFollowed
 		a.likeComment = tt.SetCommentLiked
 		a.publishComment = tt.PublishComment

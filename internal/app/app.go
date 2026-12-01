@@ -192,6 +192,8 @@ type page struct {
 	authorID     string     // an author's works, where is_top is meaningful
 	mixID        string     // the series this page lists, when it is one
 	mixName      string     // that series' name, for its side panel
+	mixPlays     int        // how often it has been watched, when Douyin says
+	mixUpdated   int        // how many episodes it has so far
 	covers       coverShape // the shape of the covers Douyin serves this list, which its cards take
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
@@ -373,6 +375,7 @@ type app struct {
 
 	// setLiked, setSaved, and setFollowed write to Douyin; a test puts its own.
 	setLiked, setSaved func(id string, on bool) error
+	setMixSaved        func(id string, on bool) error // 收藏合集
 	setFollowed        func(uid, secUID string, on bool) (int, error)
 	followState        map[string]int  // latest follow_status by sec_uid (0, 1, 2)
 	followBusy         map[string]bool // follow/unfollow request in flight by sec_uid
@@ -1243,8 +1246,10 @@ type sheet struct {
 	liking  map[string]bool    // the comments, by ID, whose like is on its way
 	draft   commentDraft       // the comment being composed at the bottom of the panel
 
-	mixPage *page
-	exit    bool // closing: it slides back out before it is let go (ui.go)
+	mixPage  *page
+	mixSaved bool // 收藏, as the header shows it: the series is in the user's 收藏
+	mixBusy  bool // asking Douyin to save it, or take it out
+	exit     bool // closing: it slides back out before it is let go (ui.go)
 
 	// tab is the one showing, pending the one asked for while it fades out
 	// and fades the other in: the two never cut from under the pointer
@@ -1344,6 +1349,16 @@ func (a *app) comments(s *slot) {
 	if !a.sheet.asked {
 		a.sheet.asked = true
 		a.askEveryone(a.sheet, s.v)
+	}
+	if !a.isTikTok() && a.sheet.mixPage == nil && s.v.Mix.ID != "" {
+		// A video that is an episode brings its series along, so that the
+		// 合集 tab is there to press without going through its chip first;
+		// the list itself is asked for when the tab is.
+		q := &page{mixID: s.v.Mix.ID, mixName: s.v.Mix.Name, mixPlays: s.v.Mix.Plays, mixUpdated: s.v.Mix.Updated}
+		if a.c != nil {
+			q.next = a.c.MixVideos(s.v.Mix.ID)
+		}
+		a.sheet.mixPage = q
 	}
 	if a.signedIn && !a.isTikTok() {
 		a.web.warm() // for the replies, which Douyin gives only the page, and the likes
@@ -1580,7 +1595,8 @@ func (a *app) openMix(p *page, v dy.Video) {
 	if p != nil && p.idx >= 0 && p.idx < len(p.list) && p.list[p.idx].v.ID == v.ID {
 		from = p.list[p.idx]
 	}
-	q := &page{title: "合集：" + v.Mix.Name, next: a.c.MixVideos(v.Mix.ID), mixID: v.Mix.ID, mixName: v.Mix.Name}
+	q := &page{title: "合集：" + v.Mix.Name, next: a.c.MixVideos(v.Mix.ID), mixID: v.Mix.ID, mixName: v.Mix.Name,
+		mixPlays: v.Mix.Plays, mixUpdated: v.Mix.Updated}
 	q.playing = true
 	if v.Mix.Episode > 0 {
 		q.idx = v.Mix.Episode - 1
@@ -1641,6 +1657,60 @@ func (a *app) playMix(q *page, i int) {
 	q.idx, q.playing, a.paused = i, true, false
 	a.mixSheet(q, q.list[i])
 	a.fill()
+}
+
+// playEpisode plays episode i of the sheet's series: in place when the series
+// is the page playing, and otherwise by opening it here at that episode — the
+// tab can list a series the feed's video is only an episode of.
+func (a *app) playEpisode(sh *sheet, i int) {
+	q := sh.mixPage
+	if q == nil || i < 0 || i >= len(q.list) {
+		return
+	}
+	if a.cur() == q {
+		a.playMix(q, i)
+		return
+	}
+	p := &page{title: "合集：" + q.mixName, mixID: q.mixID, mixName: q.mixName,
+		mixPlays: q.mixPlays, mixUpdated: q.mixUpdated, next: q.next, list: q.list,
+		done: q.done || q.next == nil, playing: true, idx: i}
+	a.open(p)
+	a.showMix(p)
+}
+
+// saveMix saves the series the panel lists (收藏合集), or takes it out: the
+// button says so at once and the word from Douyin either keeps it or puts it
+// back, with what went wrong.
+func (a *app) saveMix(sh *sheet) {
+	q := sh.mixPage
+	if q == nil || q.mixID == "" || sh.mixBusy {
+		return
+	}
+	if !a.signedIn {
+		a.openActiveLogin()
+		return
+	}
+	send := a.setMixSaved
+	if send == nil && a.c != nil {
+		send = a.c.SetMixSaved
+	}
+	if send == nil {
+		return
+	}
+	want, name := !sh.mixSaved, onOff(q.mixName != "", q.mixName, "这个合集")
+	sh.mixBusy, sh.mixSaved = true, want
+	go func() {
+		err := send(q.mixID, want)
+		a.post(func() {
+			sh.mixBusy = false
+			if err != nil {
+				sh.mixSaved = !want
+				a.toast = onOff(want, "收藏", "取消收藏") + "合集没成功：" + err.Error()
+				return
+			}
+			a.toast = onOff(want, "已收藏 ", "已取消收藏 ") + name
+		})
+	}()
 }
 
 func (a *app) moreComments(sh *sheet) {
@@ -3473,6 +3543,7 @@ func Run() error {
 	a.img.cacheDir = a.coverCacheDir()
 	a.img.releasePixels = true
 	a.setLiked, a.setSaved, a.likeComment = c.SetLiked, c.SetSaved, c.SetCommentLiked
+	a.setMixSaved = c.SetMixSaved
 	a.setFollowed = c.SetFollowed
 	a.publishComment, a.uploadCommentImage = c.PublishComment, c.UploadCommentImage
 	a.replies = c.Replies

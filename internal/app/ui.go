@@ -2593,6 +2593,11 @@ func (a *app) commentTab(sh *sheet, t sheetTab) {
 		if len(sh.items) == 0 && sh.next != nil {
 			a.moreComments(sh)
 		}
+	case tabMix:
+		sh.draft.emojiOpen = false
+		if q := sh.mixPage; q != nil && len(q.list) == 0 && q.next != nil && !q.fetching {
+			a.more(q) // the series a video brought along: its episodes are asked for now
+		}
 	case tabWorks:
 		sh.draft.emojiOpen = false
 		if len(sh.works) == 0 {
@@ -2992,15 +2997,71 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 	})
 }
 
-// mixList is the 合集 tab: the series' episodes beside the video, each titled
-// with its number, the one playing marked; a click plays it in place.
+// mixHead is the 合集 tab's top: what the series is called, how often it has
+// been watched and how far it has come, and the press that saves it — as
+// Douyin's own 合集 has it.
+func (a *app) mixHead(c *ui.Context, sh *sheet, q *page) {
+	ui.Row(c).Padding(14, 16, 10, 14).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			title := "合集"
+			if q.mixName != "" {
+				title = "合集 · " + q.mixName
+			}
+			ui.Text(c, title).FontSize(16).FontWeight(700).TextColor(pal.strong).SingleLine().TruncateStart()
+			var parts []string
+			if q.mixPlays > 0 {
+				parts = append(parts, count(q.mixPlays)+"次播放")
+			}
+			if n := max(q.mixUpdated, len(q.list)); n > 0 {
+				parts = append(parts, fmt.Sprintf("更新至第%d集", n))
+			}
+			if len(parts) > 0 {
+				ui.Text(c, strings.Join(parts, " · ")).FontSize(12).TextColor(pal.faint).SingleLine()
+			}
+		})
+		a.mixSave(c, sh)
+	})
+}
+
+// mixSave is the header's 收藏: the filled star and the pressed colour once
+// the series is saved, the outline and the accent until then.
+func (a *app) mixSave(c *ui.Context, sh *sheet) {
+	saved := sh.mixSaved
+	b := ui.ButtonBase(c.Key("mix-save")).Row().Height(34).PaddingX(13).Gap(6).Radius(9).Shrink(0).
+		AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).
+		Label(onOff(saved, "取消收藏合集", "收藏合集"))
+	bg, fg := pal.accent, white
+	if saved {
+		bg, fg = pal.press, pal.muted
+	} else if b.Hovered() {
+		bg = pal.accent.Alpha(0.88)
+	}
+	if sh.mixBusy {
+		b.Opacity(0.6)
+	}
+	b.Background(bg).Children(func() {
+		ui.Icon(c, onOff(saved, iconStar, iconStarLine)).Size(14, 14).TextColor(fg)
+		ui.Text(c, onOff(saved, "已收藏", "收藏")).FontSize(13).FontWeight(600).TextColor(fg).SingleLine()
+	})
+	if b.Clicked() && !sh.mixBusy {
+		a.saveMix(sh)
+	}
+}
+
+// mixList is the 合集 tab: the series' name and numbers at the top with the
+// press that saves it, then its episodes, each titled with its number, the
+// one playing marked, a press playing it.
 func (a *app) mixList(c *ui.Context, sh *sheet, panelW float32) {
 	q := sh.mixPage
-	ui.Scroll(c.Key("mix-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
+	a.mixHead(c, sh, q)
+	ui.Scroll(c.Key("mix-list")).Grow(1).Padding(0, 8, listFade, 8).Children(func() {
 		if len(q.list) == 0 {
 			text := "载入中…"
-			if q.msg != "" {
+			switch {
+			case q.msg != "":
 				text = q.msg
+			case q.next == nil:
+				text = "没有这个合集的信息"
 			}
 			ui.Row(c).Padding(16, 0).Justify(ui.Center).Children(func() {
 				ui.Text(c, text).FontSize(12).TextColor(pal.faint)
@@ -3010,15 +3071,19 @@ func (a *app) mixList(c *ui.Context, sh *sheet, panelW float32) {
 		for i, sl := range q.list {
 			v := sl.v
 			title := fmt.Sprintf("第%d集 · %s", i+1, v.Desc)
+			playing := i == q.idx
+			if a.cur() != q { // the series is listed beside another page: its own video is the one playing
+				playing = v.ID != "" && v.ID == sh.v.ID
+			}
 			b := sideRow(c, fmt.Sprintf("mix:%d:%s", i, v.ID), title, true,
-				a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, i == q.idx, func() {
-					a.subLine(c, v)
+				a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, playing, func() {
+					a.subLine(c, v, true) // the likes first, the author on the right
 				})
 			if b.Hovered() {
 				a.img.get(v.Poster)
 			}
 			if b.Clicked() {
-				a.playMix(q, i)
+				a.playEpisode(sh, i)
 			}
 		}
 		ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
@@ -3045,7 +3110,7 @@ func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
 	ui.Scroll(c.Key("related-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
 		for i, v := range sh.rel {
 			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, false, func() {
-				a.subLine(c, v)
+				a.subLine(c, v, false)
 			})
 			if b.Hovered() {
 				a.img.get(v.Poster) // what the stage shows until the video does
@@ -3332,17 +3397,30 @@ func (a *app) authorTag(c *ui.Context, v dy.Video, size float32, base, hover ui.
 // subLine is a side row's second line: who posted it, a press away from
 // their page, and how many have liked it — on one line, as they belong,
 // rather than the two stacking when the panel is narrow.
-func (a *app) subLine(c *ui.Context, v dy.Video) {
+func (a *app) subLine(c *ui.Context, v dy.Video, likesFirst bool) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
-		tag.Shrink(1).MinWidth(0)
-		ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconHeart).Size(11, 11).TextColor(pal.faint)
-			ui.Text(c, count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
-		})
-		if tag.Clicked() {
-			a.openAuthor(a.cur(), v.Author, v.AuthorID)
+		likes := func() {
+			ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconHeart).Size(11, 11).TextColor(pal.faint)
+				ui.Text(c, count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
+			})
 		}
+		author := func() {
+			tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
+			tag.Shrink(1).MinWidth(0)
+			if tag.Clicked() {
+				a.openAuthor(a.cur(), v.Author, v.AuthorID)
+			}
+		}
+		if likesFirst { // the 合集's rows: the likes at the left, the author at the right
+			likes()
+			ui.Box(c).Grow(1)
+			author()
+			return
+		}
+		author()
+		ui.Box(c).Grow(1)
+		likes()
 	})
 }
 
@@ -3681,9 +3759,11 @@ const (
 var (
 	iconPlay        = fillIcon(`<path d="M7 4.6v14.8c0 .8.9 1.3 1.6.9l12-7.4c.6-.4.6-1.3 0-1.7l-12-7.4C7.9 3.3 7 3.8 7 4.6z"/>`)
 	iconPause       = fillIcon(`<rect x="5.5" y="4" width="4.5" height="16" rx="1.4"/><rect x="14" y="4" width="4.5" height="16" rx="1.4"/>`)
+	starPath        = `<path d="M12 3.4c.4 0 .8.2 1 .6l2.2 4.5 5 .7c.9.1 1.2 1.2.6 1.8l-3.6 3.5.9 5c.2.9-.8 1.5-1.5 1.1L12 18.9l-4.5 2.3c-.8.4-1.7-.2-1.5-1.1l.9-5L3.2 11c-.6-.6-.3-1.7.6-1.8l5-.7 2.2-4.5c.2-.4.6-.6 1-.6z"/>`
 	iconHeartFill   = fillIcon(heartPath)
 	iconHeart       = strokeIcon(heartPath)
-	iconStar        = fillIcon(`<path d="M12 3.4c.4 0 .8.2 1 .6l2.2 4.5 5 .7c.9.1 1.2 1.2.6 1.8l-3.6 3.5.9 5c.2.9-.8 1.5-1.5 1.1L12 18.9l-4.5 2.3c-.8.4-1.7-.2-1.5-1.1l.9-5L3.2 11c-.6-.6-.3-1.7.6-1.8l5-.7 2.2-4.5c.2-.4.6-.6 1-.6z"/>`)
+	iconStar        = fillIcon(starPath)
+	iconStarLine    = strokeIcon(starPath)
 	iconSearch      = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`)
 	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
 	iconSpark       = strokeIcon(`<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6 6 2.5 2.5"/><path d="m15.5 15.5 2.5 2.5"/><path d="m6 18 2.5-2.5"/><path d="m15.5 8.5 2.5-2.5"/>`)
