@@ -1042,7 +1042,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		if ev.Kind != ui.InputScroll || ev.Momentum || ev.DY == 0 {
 			return false
 		}
-		if a.menuOpen || a.friendsOpen { // the wheel belongs to the menu until it goes
+		if a.menuOpen { // the wheel belongs to the menu until it goes
 			return true
 		}
 		// A trackpad swipe is a stream of scrolls, which may last past step's
@@ -1061,16 +1061,15 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		return true
 	})
-	// The picture's own box, read now: a handler runs after the pass, when the
-	// element it was built on has expired, so it may only use values.
-	stageBox := box.Bounds()
+	// The picture covers the stage's box, so the pointer's place in it is the
+	// place in the stage the menu opens at.
 	box.Children(func() {
 		picture := ui.Box(c.Key("picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
 			switch {
 			case ev.Kind == ui.InputPointerDown && ev.Button == 0:
 				return true // taking the press is what brings its release here
-			case ev.Kind == ui.InputPointerDown && ev.Button == 1: // the menu, where the pointer is
-				a.openVideoMenu(ev.X-stageBox.X, ev.Y-stageBox.Y)
+			case ev.Kind == ui.InputPointerDown && ev.Button == 1: // the menu, its top left corner at the pointer
+				a.openVideoMenu(ev.X, ev.Y)
 				a.redraw()
 				return true
 			case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
@@ -1103,7 +1102,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
 		pinned := a.paused || a.dragging || a.listen || a.pipOn ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.moreOpen || a.shareOpen ||
-			a.menuOpen || a.friendsOpen ||
+			a.menuOpen ||
 			c.Focused(a.dmBox) || overBar || overOverlay
 		wantControls, hideIn := a.stageHUD.want(s, now, px, py, over, pinned)
 		if hideIn > 0 {
@@ -1229,7 +1228,6 @@ func (a *app) stage(c *ui.Context, p *page) {
 		a.controls(c, s, at, bounds.W, alpha, wantControls)
 		a.boostBadge(c)
 		a.videoMenu(c, box, s)
-		a.friendsCard(c, box, s)
 	})
 }
 
@@ -2283,15 +2281,14 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 			Radius(14).Background(ui.Hex("#252632")).Border(0.5, ui.RGBA(255, 255, 255, 0.12)).Shadow(0, 10, 30, -6, ui.RGBA(0, 0, 0, 0.5)).
 			Role(ui.RoleDialog).Label("分享").
 			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.96}, Exit: &ui.Motion{Scale: 0.98}})
-		panel.Children(func() { a.shareBody(c, s, true) })
+		panel.Children(func() { a.shareBody(c, s) })
 	})
 }
 
 // shareBody is the share panel's content: a search over the accounts the
 // user follows, each a press away from sending the video, and the ways out
-// that need no account — the link, the file, the browser. The rail's panel
-// and the card 推荐给朋友 opens over the stage share it (2026-12-02).
-func (a *app) shareBody(c *ui.Context, s *slot, footer bool) {
+// that need no account — the link, the file, the browser.
+func (a *app) shareBody(c *ui.Context, s *slot) {
 	ui.Row(c).Height(38).Margin(0, 12, 8, 12).PaddingX(12).Gap(8).Radius(10).AlignItems(ui.Center).Background(vid.hover).Children(func() {
 		ui.Icon(c, iconSearch).Size(15, 15).TextColor(vid.faint)
 		ui.TextInputBase(c.Key("share-search"), &a.shareQuery).Bind(&a.shareBox).Grow(1).Placeholder("搜索").PlaceholderColor(vid.faint).TextColor(vid.text).FontSize(13.5).Label("搜索朋友")
@@ -2336,9 +2333,6 @@ func (a *app) shareBody(c *ui.Context, s *slot, footer bool) {
 			ui.Text(c, text).FontSize(12.5).TextColor(vid.faint).Margin(16, 16)
 		}
 	})
-	if !footer {
-		return
-	}
 	ui.Row(c).Padding(10, 12, 12, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0.5, 0, 0, 0).BorderColor(vid.hairline).Children(func() {
 		link := ui.ButtonBase(c.Key("copy")).Grow(1).Height(38).Radius(10).Gap(6).Center().FocusRing(false).Label("复制链接")
 		link.Background(onOff(link.Hovered(), vid.press, vid.hover)).Children(func() {
@@ -2567,12 +2561,12 @@ func (a *app) commentTabs(c *ui.Context, sh *sheet) {
 				a.commentTab(sh, t)
 			}
 		}
+		if !a.isTikTok() && sh.v.AuthorID != "" {
+			tab(tabWorks, "TA的作品")
+		}
 		tab(tabComments, "评论 "+count(sh.total))
 		if sh.mixPage != nil {
 			tab(tabMix, "合集")
-		}
-		if !a.isTikTok() && sh.v.AuthorID != "" {
-			tab(tabWorks, "TA的作品")
 		}
 		if !a.isTikTok() {
 			tab(tabRelated, "相关推荐")
@@ -3090,7 +3084,7 @@ func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
 // playing it — as Douyin's own panel has it (2026-12-02).
 func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 	const pad, gap = 12, 4
-	ui.Scroll(c.Key("works-tab")).Grow(1).Children(func() {
+	ui.Scroll(c.Key("works-tab")).Grow(1).TrackScroll(&sh.worksScroll).Children(func() {
 		a.worksHead(c, sh, panelW, pad)
 		cw := (panelW - 2*pad - 2*gap) / 3
 		ch := cw * 4 / 3
@@ -3101,6 +3095,13 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 					a.workCell(c, sh, j, cw, ch, sh.works[j].ID == cur)
 				}
 			})
+		}
+		// The next page comes as the foot is reached, without a press: the
+		// scroll tells where it is, and one page at a time is asked for.
+		st := &sh.worksScroll
+		if !sh.worksDone && !sh.worksBusy && sh.worksMsg == "" && len(sh.works) > 0 &&
+			st.MaxY > 0 && st.Y >= st.MaxY-worksLoadNear {
+			a.loadWorks(sh)
 		}
 		ui.Row(c).Padding(12, pad, 12+listFade, pad).Justify(ui.Center).Children(func() {
 			switch {
@@ -3114,16 +3115,16 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 						a.loadWorks(sh)
 					}
 				})
-			case !sh.worksDone && len(sh.works) > 0:
-				if ui.Button(c.Key("works-more"), "更多作品").Clicked() {
-					a.loadWorks(sh)
-				}
 			case len(sh.works) == 0:
 				ui.Text(c, "TA 还没有公开作品").FontSize(12).TextColor(pal.faint)
 			}
 		})
 	})
 }
+
+// worksLoadNear is how close to the end of TA的作品 the scroll may come
+// before the page after it is asked for.
+const worksLoadNear = 240
 
 // worksHead is the author's line atop TA的作品: who they are, how many
 // follow them and how many have liked what they posted, and the press that
@@ -3132,8 +3133,14 @@ func (a *app) worksHead(c *ui.Context, sh *sheet, panelW, pad float32) {
 	u := sh.worksUser
 	ui.Row(c).Padding(12, pad, 10, pad).Gap(10).AlignItems(ui.Center).Children(func() {
 		a.avatar(c, pal, sh.v.Avatar, sh.v.Author, 40)
-		ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, "@"+sh.v.Author).FontSize(14.5).FontWeight(600).TextColor(pal.strong).SingleLine().TruncateStart()
+		// the name and the numbers lead to the author's own page, as the
+		// video's caption does, rather than playing one of their works
+		name := ui.ButtonBase(c.Key("works-who")).Column().Gap(4).Grow(1).Shrink(1).MinWidth(0).
+			AlignItems(ui.Start).FocusRing(false).Label("查看 " + sh.v.Author + " 主页").Cursor(ui.CursorPointer)
+		name.Children(func() {
+			ui.Text(c, "@"+sh.v.Author).FontSize(14.5).FontWeight(600).SingleLine().TruncateStart().
+				TextColor(name.AnimateColor("who-fg", onOff(name.Hovered(), pal.accent, pal.strong),
+					ui.Animation{Duration: 120 * time.Millisecond}))
 			stats := ""
 			switch {
 			case u != nil && u.Followers > 0:
@@ -3148,6 +3155,9 @@ func (a *app) worksHead(c *ui.Context, sh *sheet, panelW, pad float32) {
 				ui.Text(c, stats).FontSize(12).TextColor(pal.faint).SingleLine()
 			}
 		})
+		if name.Clicked() {
+			a.openAuthor(a.cur(), sh.v.Author, sh.v.AuthorID)
+		}
 		if sh.v.AuthorID == "" || sh.v.AuthorID == a.me.ID {
 			return
 		}

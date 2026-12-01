@@ -59,11 +59,7 @@ var douyinKeys = []playerKey{
 		}
 		a.toast = onOff(a.dmOff, "已关闭弹幕", "已开启弹幕")
 	}},
-	{0, ui.KeyP, "P", "推荐给朋友", func(a *app, _ *slot) {
-		a.menuOpen, a.friendsOpen = false, true
-	}},
 	{0, ui.KeyV, "V", "分享", func(a *app, s *slot) { a.copyLink(s.v) }},
-	{0, ui.KeyR, "R", "不感兴趣", func(a *app, s *slot) { a.notInterested(s) }},
 }
 
 // hgKeys act on the episode playing.

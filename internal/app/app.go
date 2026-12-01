@@ -399,18 +399,12 @@ type app struct {
 	moreOpen bool // the rail's 更多 menu
 
 	// The video's right-click menu (menu.go): open, and where the pointer
-	// asked for it in the stage. friendsOpen is the card 推荐给朋友 opens
-	// over the stage, since the share popover needs an anchor there.
-	menuOpen    bool
-	menuX       float32
-	menuY       float32
-	friendsOpen bool
+	// asked for it in the stage, which is its top left corner.
+	menuOpen bool
+	menuX    float32
+	menuY    float32
 
-	// disliked are the videos marked 不感兴趣, by ID, kept in the settings:
-	// pages drop them as they load, so a feed that offers one again shows
-	// it no more (2026-12-02).
-	disliked map[string]bool
-	upd      updates // checking for new versions and installing them (update.go)
+	upd updates // checking for new versions and installing them (update.go)
 
 	// sendWatched tells Douyin a video was watched; a test puts its own (watched.go).
 	sendWatched  func(id, authorUID string) error
@@ -615,45 +609,6 @@ func (a *app) like(s *slot) {
 // keeping its file in Downloads.
 func (a *app) collect(s *slot) {
 	a.write(s, &s.saving, &s.v.Saved, &s.v.Collects, a.setSaved, "收藏")
-}
-
-// notInterested marks s's video 不感兴趣. Douyin's web API has no such call
-// (2026-12-02, tried), so the app keeps the list itself: the video leaves
-// the page it is on at once, what came after it plays, and every page
-// loaded from then on skips it.
-func (a *app) notInterested(s *slot) {
-	if s == nil || s.v.ID == "" {
-		return
-	}
-	if a.disliked == nil {
-		a.disliked = map[string]bool{}
-	}
-	a.disliked[s.v.ID] = true
-	p := a.cur()
-	at := -1
-	for i, x := range p.list {
-		if x == s {
-			at = i
-			break
-		}
-	}
-	if at < 0 { // a video of another page, or gone already
-		a.toast = "已不感兴趣，不会再推这条"
-		return
-	}
-	a.release(s)
-	p.list = append(p.list[:at], p.list[at+1:]...)
-	if p.plays() {
-		if p.idx > at {
-			p.idx--
-		}
-		p.idx = min(max(p.idx, 0), max(len(p.list)-1, 0))
-	} else if p.idx > at {
-		p.idx--
-	}
-	a.fill()
-	a.more(p)
-	a.toast = "已不感兴趣，不会再推这条"
 }
 
 // followStatus returns the latest known follow status (0, 1, or 2) for secUID.
@@ -1317,6 +1272,11 @@ type sheet struct {
 	worksMsg  string
 	worksUser *dy.User // the author's profile: 粉丝 and 获赞 for the header
 	worksAsk  bool     // the profile has been asked for
+
+	// worksScroll is where TA的作品 is scrolled to: coming near its end asks
+	// for the next page, so that the grid goes on filling as the panel is
+	// scrolled rather than waiting for a press (2026-12-02).
+	worksScroll ui.ScrollState
 }
 
 // thread is a comment's replies, shown under it while open, loaded a page
@@ -1532,7 +1492,7 @@ func (a *app) loadWorks(sh *sheet) {
 	if sh == nil || sh.worksBusy || sh.worksDone {
 		return
 	}
-	if a.c == nil || sh.v.AuthorID == "" {
+	if sh.v.AuthorID == "" || (a.c == nil && sh.worksNext == nil) {
 		sh.worksDone, sh.worksMsg = true, "没有这位作者的信息"
 		return
 	}
@@ -1540,7 +1500,7 @@ func (a *app) loadWorks(sh *sheet) {
 		sh.worksNext = a.c.Posts(sh.v.AuthorID)
 	}
 	uid := sh.v.AuthorID
-	if !sh.worksAsk {
+	if !sh.worksAsk && a.c != nil {
 		sh.worksAsk = true
 		go func() {
 			if u, err := a.c.Profile(uid); err == nil {
@@ -1578,7 +1538,9 @@ func (a *app) loadWorks(sh *sheet) {
 }
 
 // playWork plays the author's video i, in a page of their works, which go
-// on with more of them as it nears their end.
+// on with more of them as it nears their end. The panel stays open beside
+// it: its works come over to the new video's sheet as they are, so that
+// nothing closes under the press that played the one in the grid.
 func (a *app) playWork(sh *sheet, i int) {
 	if sh == nil || i < 0 || i >= len(sh.works) {
 		return
@@ -1589,7 +1551,18 @@ func (a *app) playWork(sh *sheet, i int) {
 		p.list = append(p.list, &slot{v: v})
 	}
 	p.idx = i
-	a.open(p)
+	a.open(p) // opening a page lets the panel of the one before go
+	s := p.list[i]
+	a.comments(s)
+	ns := a.sheet
+	ns.setTab(tabWorks)
+	switch {
+	case len(sh.works) > 0: // the same author's works, already here
+		ns.works, ns.worksNext, ns.worksDone = sh.works, sh.worksNext, sh.worksDone
+		ns.worksUser, ns.worksAsk = sh.worksUser, sh.worksAsk
+	default:
+		a.loadWorks(ns)
+	}
 }
 
 // openMix plays v's series with its episodes beside the video, as Douyin's
@@ -1712,7 +1685,7 @@ func (a *app) moreComments(sh *sheet) {
 // escape leaves a chat for the inbox, closes what is open beside the page,
 // or else the page on top.
 func (a *app) escape() {
-	if a.menuOpen || a.friendsOpen { // the video's menu and what it opened
+	if a.menuOpen { // the video's menu
 		a.closeVideoMenu()
 		return
 	}
@@ -2073,9 +2046,6 @@ func (a *app) more(p *page) {
 			added := 0
 			for _, v := range vs {
 				if a.skipsLive(p) && v.Live != nil {
-					continue
-				}
-				if v.ID != "" && a.disliked[v.ID] { // 不感兴趣: never offered again
 					continue
 				}
 				if v.ID != "" && existing[v.ID] {

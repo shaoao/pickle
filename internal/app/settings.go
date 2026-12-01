@@ -48,10 +48,6 @@ type settings struct {
 	Subtitles      *bool    `json:"subtitles,omitempty"`    // nil or true shows WebVTT subtitles on TikTok
 	SubTranslate   *bool    `json:"subTranslate,omitempty"` // nil or true translates non-Chinese subtitles to Chinese
 	SeeThrough     float64  `json:"seeThrough,omitempty"`   // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
-	// Disliked are the videos marked 不感兴趣, by ID: they are skipped as
-	// pages load, so a feed that offers one again shows it no more
-	// (2026-12-02). Douyin's web API has no 不感兴趣 of its own.
-	Disliked []string `json:"disliked,omitempty"`
 }
 
 func (s settings) equal(other settings) bool {
@@ -98,8 +94,7 @@ func (s settings) equal(other settings) bool {
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
-		s.SeeThrough == other.SeeThrough &&
-		slices.Equal(s.Disliked, other.Disliked)
+		s.SeeThrough == other.SeeThrough
 }
 
 // defaultSettings are a first launch's. HGDirect stays nil so unmarshaling
@@ -158,12 +153,6 @@ func (a *app) loadSettings(file string) {
 			a.toast = "代理设置无效：" + err.Error()
 		}
 	}
-	a.disliked = make(map[string]bool, len(s.Disliked))
-	for _, id := range s.Disliked {
-		if id != "" {
-			a.disliked[id] = true
-		}
-	}
 	a.settingsFile, a.saved = file, a.current()
 }
 
@@ -216,22 +205,7 @@ func (a *app) current() settings {
 		Subtitles:      subs,
 		SubTranslate:   subTr,
 		SeeThrough:     a.seeThrough,
-		Disliked:       a.dislikedIDs(),
 	}
-}
-
-// dislikedIDs is 不感兴趣's videos in a settled order, so that the settings
-// compare equal from one frame to the next and save only on a change.
-func (a *app) dislikedIDs() []string {
-	if len(a.disliked) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(a.disliked))
-	for id := range a.disliked {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
 }
 
 // saveSettings writes the settings once they changed, as each frame ends.

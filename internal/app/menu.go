@@ -7,9 +7,9 @@ import (
 )
 
 // The video's right-click menu, as Douyin's player has one: the bar's and the
-// rail's actions in one place, each with the key that already does it, and the
-// two that have no key (推荐给朋友, 下载视频). It fades in at the pointer and
-// out again, and a press anywhere else puts it away (2026-12-02).
+// rail's actions in one place, each with the key that already does it. It
+// opens with the pointer at its top left corner as Douyin's does, fades in
+// and out again, and a press anywhere else puts it away (2026-12-02).
 
 const (
 	menuW    = 212
@@ -31,15 +31,15 @@ type menuItemDef struct {
 	off   bool
 }
 
-// openVideoMenu asks for the menu at x, y, in the picture's own coordinates.
+// openVideoMenu asks for the menu with its top left corner at x, y, in the
+// picture's own coordinates: the pointer sits on that corner, as Douyin's.
 func (a *app) openVideoMenu(x, y float32) {
 	a.menuX, a.menuY, a.menuOpen = x, y, true
-	a.friendsOpen = false
 }
 
-// closeVideoMenu puts the menu and the card 推荐给朋友 opens away.
+// closeVideoMenu puts the menu away.
 func (a *app) closeVideoMenu() {
-	a.menuOpen, a.friendsOpen = false, false
+	a.menuOpen = false
 }
 
 // videoMenu builds the menu over the picture: a scrim that takes the press
@@ -96,7 +96,7 @@ func (a *app) videoMenu(c *ui.Context, host ui.Element, s *slot) {
 				ui.Box(c.Key("menu-sep")).Height(1).Margin(5, 6).Background(ui.RGBA(255, 255, 255, 0.09))
 			}
 			if videoMenuRow(c, it) {
-				a.menuOpen = false // the menu goes; 推荐给朋友 keeps the card it opens
+				a.menuOpen = false // the menu goes, its press taken with it
 				it.do()
 				a.redraw()
 			}
@@ -128,13 +128,9 @@ func (a *app) videoMenuItems(s *slot) []menuItemDef {
 		}},
 		{key: "like", icon: onOffSVG(liked, iconHeartFill, iconHeart), label: like, hint: "Z", off: live || s.liking, do: func() { a.like(s) }},
 		{key: "author", icon: iconUser, label: "进入作者主页", hint: "F", off: s.v.AuthorID == "", do: func() {
-			a.openAuthor(a.cur(), s.v.Author, s.v.AuthorID)
-		}},
-		{key: "friend", icon: iconFriends, label: "推荐给朋友", hint: "P", do: func() {
-			a.friendsOpen = true
+			a.followSheet(s, tabWorks) // the author's works beside the video, not another page
 		}},
 		{key: "share", icon: iconLink, label: "分享", hint: "V", do: func() { a.copyLink(s.v) }},
-		{key: "dislike", icon: iconHide, label: "不感兴趣", hint: "R", do: func() { a.notInterested(s) }},
 		{key: "download", icon: iconDownload, label: "下载视频", off: live || s.vp == nil || s.saved == "保存中…", do: func() { a.save(s) }},
 	}
 	return items
@@ -175,58 +171,4 @@ func onOffSVG(on bool, a, b *ui.SVG) *ui.SVG {
 		return a
 	}
 	return b
-}
-
-// friendsCard is 推荐给朋友: the share panel's list of the accounts the user
-// follows, over the picture rather than at a rail button, since the menu it
-// comes from is not anchored to one. It fades in and out like the menu, and
-// a press on the scrim or Escape puts it away (2026-12-02).
-func (a *app) friendsCard(c *ui.Context, host ui.Element, s *slot) {
-	open := a.friendsOpen
-	target := float32(0)
-	if open {
-		target = 1
-	}
-	o := host.AnimateTo("friends-fade", target, menuFade)
-	bounds := host.Bounds()
-	if !open && o <= 0.004 {
-		return
-	}
-	bw, bh := bounds.W, bounds.H
-	if bw <= 0 || bh <= 0 {
-		return
-	}
-	const w = 320
-	h := min(bh-120, 420)
-	if h < 200 {
-		return
-	}
-	card := ui.Column(c.Key("friends-card")).Absolute().Right(20).Top(max((bh-h)/2, 40)).Width(w).Height(h).
-		Radius(14).Clip().Background(ui.Hex("#252632")).Border(0.5, ui.RGBA(255, 255, 255, 0.12)).
-		Shadow(0, 18, 44, -10, ui.RGBA(0, 0, 0, 0.55)).ZIndex(91).Role(ui.RoleDialog).Label("推荐给朋友")
-	card.Opacity(o).Translate((1-o)*10, 0)
-	if !a.friendsOpen {
-		card.PassThrough()
-	}
-	if !open && o <= 0.02 {
-		return
-	}
-	card.Children(func() {
-		ui.Row(c).Height(44).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconFriends).Size(16, 16).TextColor(ui.Hex("#eceef2"))
-			ui.Text(c, "推荐给朋友").FontSize(14).FontWeight(600).TextColor(ui.Hex("#eceef2")).Grow(1)
-			b := ui.ButtonBase(c.Key("friends-close")).Size(26, 26).Radius(13).Center().FocusRing(false).Label("关闭")
-			b.Background(onOff(b.Hovered(), ui.RGBA(255, 255, 255, 0.1), ui.RGBA(0, 0, 0, 0))).Children(func() {
-				ui.Icon(c, iconClose).Size(14, 14).TextColor(ui.Hex("#b9bcc4"))
-			})
-			if b.Clicked() {
-				a.friendsOpen = false
-				a.redraw()
-			}
-		})
-		ui.Box(c).Height(0.5).Background(ui.RGBA(255, 255, 255, 0.1))
-		ui.Column(c).Grow(1).MinHeight(0).Padding(0, 0, 8, 0).Children(func() {
-			a.shareBody(c, s, false)
-		})
-	})
 }

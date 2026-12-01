@@ -2611,12 +2611,14 @@ func TestBackFromMine(t *testing.T) {
 	}
 }
 
-// A right click on the video opens the menu of what the player can do, at
-// the pointer, and Escape puts it away again; a press outside it does too,
-// and never reaches the video under it (2026-12-02).
+// A right click on the video opens the menu of what the player can do, the
+// pointer on its top left corner as Douyin's, and Escape puts it away again;
+// a press outside it does too, and never reaches the video under it
+// (2026-12-02).
 func TestVideoMenu(t *testing.T) {
 	p := stub("推荐", 2)
 	p.list[0].v.ID, p.list[1].v.ID = "v1", "v2"
+	p.list[0].v.AuthorID, p.list[0].v.Author = "auth1", "油条^"
 	ready(t, p.list[0])
 	a := withRoots(&app{pages: []*page{p}})
 	a.me = dy.User{ID: "me", Name: "我"}
@@ -2632,10 +2634,20 @@ func TestVideoMenu(t *testing.T) {
 	if !a.menuOpen {
 		t.Fatal("右键没有打开菜单")
 	}
-	for _, label := range []string{"清屏 (J)", "评论 (X)", "赞 (Z)", "进入作者主页 (F)", "推荐给朋友 (P)", "分享 (V)", "不感兴趣 (R)", "下载视频"} {
+	for _, label := range []string{"清屏 (J)", "评论 (X)", "赞 (Z)", "进入作者主页 (F)", "分享 (V)", "下载视频"} {
 		if !tt.HasText(label) {
 			t.Fatalf("菜单里没有 %q：%q", label, tt.Texts())
 		}
+	}
+	// the two that Douyin's player does not offer here are not in it
+	for _, label := range []string{"推荐给朋友 (P)", "不感兴趣 (R)"} {
+		if tt.HasText(label) {
+			t.Fatalf("菜单里还有 %q：%q", label, tt.Texts())
+		}
+	}
+	// the pointer sits on the menu's top left corner
+	if r, ok := tt.Find("清屏 (J)"); !ok || r.Y < 300 || r.Y > 340 || r.X < 400 || r.X > 440 {
+		t.Fatalf("菜单没有开在指针的右下：%+v", r)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -2657,7 +2669,7 @@ func TestVideoMenu(t *testing.T) {
 	if !a.menuOpen {
 		t.Fatal("菜单第二次没打开")
 	}
-	tt.ClickAt(300, 200)
+	tt.ClickAt(200, 150)
 	for range 8 {
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
@@ -2669,81 +2681,67 @@ func TestVideoMenu(t *testing.T) {
 		t.Fatal("关菜单的那一下同时按了视频")
 	}
 
-	// 推荐给朋友 opens the card of the accounts followed over the video, and
-	// takes the menu with it; Escape puts the card away
+	// 进入作者主页 opens TA的作品 beside the video rather than a page of its own
 	tt.RightClickAt(400, 300)
 	for range 8 {
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
 	}
-	if err := tt.Click("推荐给朋友 (P)"); err != nil {
+	if err := tt.Click("进入作者主页 (F)"); err != nil {
 		t.Fatal(err)
 	}
 	for range 8 {
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
 	}
-	if !a.friendsOpen || a.menuOpen {
-		t.Fatalf("推荐给朋友: card %v, menu %v", a.friendsOpen, a.menuOpen)
+	if q := a.cur(); q != p {
+		t.Fatalf("进入作者主页开了另一页：%q", q.title)
 	}
-	if !tt.HasText("推荐给朋友") || !tt.HasText("还没有关注的人") {
-		t.Fatalf("卡片里没有名单：%q", tt.Texts())
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if a.friendsOpen {
-		t.Fatal("Escape 没关掉卡片")
-	}
-
-	// 不感兴趣 from the menu takes the video away, as the key does
-	for range 10 {
-		tt.Advance(20 * time.Millisecond)
-		tt.Frame()
-	}
-	tt.RightClickAt(400, 300)
-	for range 8 {
-		tt.Advance(20 * time.Millisecond)
-		tt.Frame()
-	}
-	if err := tt.Click("不感兴趣 (R)"); err != nil {
-		t.Fatal(err)
-	}
-	for range 6 {
-		tt.Frame()
-	}
-	if len(p.list) != 1 || p.list[0].v.ID != "v2" || !a.disliked["v1"] {
-		t.Fatalf("菜单里的不感兴趣没生效：%d 条", len(p.list))
+	if a.sheet == nil || a.sheet.tab != tabWorks {
+		t.Fatal("进入作者主页没有打开 TA的作品")
 	}
 }
 
-// 不感兴趣 takes the video off the page at once, plays what came after it,
-// and keeps it out of every page loaded from then on: Douyin's web API has
-// no such call, so the list is the app's own (2026-12-02).
-func TestNotInterested(t *testing.T) {
-	p := stub("推荐", 2)
-	p.list[0].v.ID, p.list[1].v.ID = "v1", "v2"
+// TA的作品 fills itself as it is scrolled: coming near the end of the grid
+// asks for the page after it without a press (2026-12-02).
+func TestWorksLoadOnScroll(t *testing.T) {
+	p := stub("推荐", 1)
 	ready(t, p.list[0])
-	ready(t, p.list[1])
-	a := withRoots(&app{pages: []*page{p}})
+	p.list[0].v.AuthorID, p.list[0].v.Author = "auth1", "油条^"
+	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8)})
+	a.me = dy.User{ID: "me"}
+	a.signedIn = true
+	a.sheet = &sheet{done: true, total: 3, v: p.list[0].v, worksUser: &dy.User{Name: "油条^", Followers: 10}}
+	for i := range 30 {
+		a.sheet.works = append(a.sheet.works, dy.Video{ID: fmt.Sprint("w", i), Author: "油条^", Desc: fmt.Sprint("第 ", i)})
+	}
+	pages := 0
+	a.sheet.worksNext = func() ([]dy.Video, error) {
+		pages++
+		return []dy.Video{{ID: "extra", Author: "油条^", Desc: "更早的"}}, nil
+	}
+	a.sheet.setTab(tabWorks)
 	tt := newTester(a)
 	tt.Frame()
 	settleIn(tt)
-	tt.Key(0, ui.KeyR)
-	for range 6 {
-		tt.Frame()
+	if pages != 0 {
+		t.Fatalf("还没滚到底就要了 %d 页", pages)
 	}
-	if len(p.list) != 1 || p.list[0].v.ID != "v2" {
-		t.Fatalf("不感兴趣之后还有 %d 条，当前 %q", len(p.list), p.list[0].v.ID)
+	// scroll to the end of the grid: the next page comes by itself
+	a.sheet.worksScroll.Y = a.sheet.worksScroll.MaxY
+	tt.Frame()
+	select {
+	case fn := <-a.posted:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("下一页没有回来")
 	}
-	if !a.disliked["v1"] {
-		t.Fatal("没记住这条不感兴趣")
+	tt.Frame()
+	if pages == 0 {
+		t.Fatal("滚到底没有要下一页")
 	}
-	if p.idx != 0 {
-		t.Fatalf("没有落到下一条：idx %d", p.idx)
-	}
-	// it is in the settings, so the next launch keeps it out too
-	if ids := a.current().Disliked; len(ids) != 1 || ids[0] != "v1" {
-		t.Fatalf("设置里没有记住：%q", ids)
+	if len(a.sheet.works) != 31 {
+		t.Fatalf("下一页没进来：%d 条", len(a.sheet.works))
 	}
 }
 
@@ -2769,6 +2767,15 @@ func TestWorksTab(t *testing.T) {
 			t.Fatalf("TA的作品里没有 %q：%q", want, tt.Texts())
 		}
 	}
+	// the name leads to the author's own page
+	var who string
+	a.openAuthorFn = func(_ *page, name, id string) { who = name + "/" + id }
+	if err := tt.Click("查看 油条^ 主页"); err != nil {
+		t.Fatal(err)
+	}
+	if who != "油条^/auth1" {
+		t.Fatalf("点名字没进主页：%q", who)
+	}
 	if err := tt.Click("第二"); err != nil {
 		t.Fatal(err)
 	}
@@ -2777,5 +2784,13 @@ func TestWorksTab(t *testing.T) {
 	}
 	if q := a.cur(); len(q.list) != 2 || q.list[q.idx].v.ID != "w2" {
 		t.Fatalf("点了作品没播它：%q，%d 条", q.title, len(q.list))
+	}
+	// the panel stays: it shows the same works, the one pressed marked as
+	// playing, so the video never goes from beside it
+	if a.sheet == nil || a.sheet.tab != tabWorks || a.sheet.v.ID != "w2" {
+		t.Fatal("点了作品侧栏没了")
+	}
+	if len(a.sheet.works) != 2 || a.sheet.worksUser == nil {
+		t.Fatalf("侧栏的作品没有留下：%d 条", len(a.sheet.works))
 	}
 }
