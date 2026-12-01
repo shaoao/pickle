@@ -110,7 +110,7 @@ func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size floa
 				label = "群聊 · " + strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(label), "[群聊]"))
 			}
 			offset += utf8.RuneCountInString(label)
-			el := ui.Link(c.Key(fmt.Sprint(link.Start)), label, "").FontSize(size).TextColor(commentLinkColor)
+			el := ui.Link(c.Key(fmt.Sprint(link.Start)), label, "").FontSize(size).TextColor(commentLinkColor).DecorationColor(noUnderline)
 			if el.Clicked() {
 				switch link.Kind {
 				case dy.CommentMention:
@@ -197,7 +197,7 @@ func (a *app) commentGroupDialog(c *ui.Context) {
 						label := "群主 · " + g.Owner.Name
 						if g.Owner.SecUID == "" {
 							ui.Text(c, label).FontSize(13).TextColor(pal.muted)
-						} else if ui.Link(c.Key("owner"), label, "").FontSize(13).TextColor(commentLinkColor).Clicked() {
+						} else if ui.Link(c.Key("owner"), label, "").FontSize(13).TextColor(commentLinkColor).DecorationColor(noUnderline).Clicked() {
 							a.group.open = false
 							a.openAuthor(a.cur(), g.Owner.Name, g.Owner.SecUID)
 						}

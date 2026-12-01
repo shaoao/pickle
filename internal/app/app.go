@@ -50,6 +50,7 @@ type slot struct {
 	streamQ     string    // the definition this slot actually opened in (auto may fall back)
 
 	liking, saving bool // a like or a save of it on its way to Douyin
+	pop            int  // counts the likes taken and taken back: the heart's animation plays once each
 
 	resume     time.Duration // where to go on from once opened again
 	seekTarget time.Duration
@@ -269,7 +270,6 @@ type app struct {
 	swipeAt             time.Time // the last trackpad scroll of the swipe on the stage
 	sheet               *sheet    // the comments open beside the video, or nil
 	sheetLast           *sheet    // as of the last frame, so a new one slides in
-	liveUsers           map[string]bool // accounts seen live, by name and by ID, for their ring
 	group               groupPreview
 	picViewer           picViewer
 	liveChat            *liveRoomView
@@ -339,8 +339,8 @@ type app struct {
 	qualityOpen bool    // the bar's menus
 	speedOpen   bool
 	volumeOpen  bool
-	volumePanelHover bool // the pointer is on the volume slider's panel
-	volumeDrag  bool // the volume slider is being dragged, which keeps it showing
+	volumeRect  ui.Rect // where the volume slider was last frame, to cross to it
+	volumeDrag  bool    // the volume slider is being dragged, which keeps it showing
 	pip         *mygo.Window // 小窗, which shows the current video over other windows
 	pipOn       bool
 	alwaysOnTop bool    // 窗口置顶: session-only, resets to false on restart
@@ -576,7 +576,11 @@ func (a *app) showTab(id int) {
 // like likes s's video, or takes the like back: at once on screen, then on
 // Douyin, the screen put back if Douyin did not take it.
 func (a *app) like(s *slot) {
+	before := s.v.Liked
 	a.write(s, &s.liking, &s.v.Liked, &s.v.Likes, a.setLiked, "点赞")
+	if s.v.Liked != before { // the heart pops on the state, never in place of the press
+		s.pop++
+	}
 }
 
 // collect saves s's video (收藏), or takes it out, as like does; save is
@@ -722,6 +726,49 @@ func (a *app) write(s *slot, busy, on *bool, n *int, send func(string, bool) err
 			}
 		})
 	}()
+}
+
+// askEveryone asks Douyin what the video's own words lead people to search,
+// for the 「大家都在搜」 row atop the comments: the first thing it suggests,
+// which is the video's subject as the rest of Douyin names it.
+func (a *app) askEveryone(sh *sheet, v dy.Video) {
+	seed := searchSeed(v.Desc)
+	if seed == "" || a.c == nil {
+		return
+	}
+	go func() {
+		words, err := a.c.Suggest(seed)
+		if err != nil || len(words) == 0 {
+			return
+		}
+		a.post(func() {
+			if sh.search == "" {
+				sh.search = words[0]
+			}
+		})
+	}()
+}
+
+// searchSeed is what a video's description is searched by: its first 话题,
+// or else its opening words, cut short enough for a suggestion to build on.
+func searchSeed(desc string) string {
+	for _, f := range strings.Fields(desc) {
+		t := strings.TrimPrefix(f, "#")
+		if t == f || t == "" {
+			continue
+		}
+		if i := strings.IndexAny(t, "，。！？、：；,.;:!?"); i > 0 {
+			t = t[:i]
+		}
+		if t != "" {
+			return t
+		}
+	}
+	r := []rune(strings.TrimSpace(desc))
+	if len(r) > 12 {
+		r = r[:12]
+	}
+	return strings.TrimSpace(string(r))
 }
 
 // find is the comment or the reply of sh with the given ID, or nil.
@@ -1198,7 +1245,9 @@ type sheet struct {
 	related bool // the 相关推荐 tab shown rather than the comments
 	mixTab  bool // the 合集 tab shown, beside the comments
 	mixPage *page
-	enter   bool // opened just now, so it slides in from the right (ui.go)
+	exit    bool // closing: it slides back out before it is let go (ui.go)
+	search  string // what 大家都在搜 shows, from Douyin's suggestions for the video
+	asked   bool   // its suggestions have been asked for
 	v       dy.Video
 	rel     []dy.Video // the videos related to v, loaded once the tab shows
 	relNext dy.Pager[dy.Video]
@@ -1222,6 +1271,14 @@ type thread struct {
 
 // comments opens s's comments beside it; the video goes on playing. Their
 // first page is there already if s played a moment (prefetchComments).
+// closeSheet lets the comments beside the video slide back out before they
+// go, rather than vanishing from under the pointer (2026-12-02).
+func (a *app) closeSheet() {
+	if a.sheet != nil {
+		a.sheet.exit = true
+	}
+}
+
 func (a *app) comments(s *slot) {
 	a.notes, a.dms = nil, nil
 	if s.comments == nil {
@@ -1234,11 +1291,13 @@ func (a *app) comments(s *slot) {
 		s.comments = &sheet{total: s.v.Comments, next: next, done: next == nil, v: s.v}
 	}
 	a.sheet = s.comments
-	if a.sheetLast != a.sheet {
-		a.sheet.enter = true // it slides in from the right as it opens
-	}
+	a.sheet.exit = false // opened, or opened again over one on its way out
 	if len(a.sheet.items) == 0 && a.sheet.next != nil { // not fetched ahead, or that failed: again
 		a.moreComments(a.sheet)
+	}
+	if !a.sheet.asked {
+		a.sheet.asked = true
+		a.askEveryone(a.sheet, s.v)
 	}
 	if a.signedIn && !a.isTikTok() {
 		a.web.warm() // for the replies, which Douyin gives only the page, and the likes
@@ -1427,16 +1486,12 @@ func (a *app) mixSheet(q *page, s *slot) *sheet {
 	if s == nil {
 		return nil
 	}
-	shown := a.sheet != nil
 	a.comments(s) // the panel of that video, comments and all
 	sh := a.sheet
 	if sh == nil {
 		return nil
 	}
 	sh.mixPage, sh.mixTab = q, true
-	if !shown { // not beside the video already: it slides in
-		sh.enter = true
-	}
 	return sh
 }
 
@@ -1898,7 +1953,6 @@ func (a *app) fill() {
 		return
 	}
 	p := a.cur()
-	a.markLive(p)
 	if f := p.from; f != nil {
 		if f.gen == p.fromGen {
 			if len(p.list) < len(f.list) {
@@ -2866,6 +2920,39 @@ func (a *app) search(q string) {
 				a.post(func() { p.users = us })
 			}
 		}()
+		go func() { // the rooms on air Douyin found, atop what it found as videos
+			if vs, err := a.c.SearchLive(q); err == nil {
+				a.post(func() { a.prependLive(p, vs) })
+			}
+		}()
+	}
+}
+
+// prependLive puts the rooms on air a search found at the head of its
+// results, where Douyin shows them among the videos, so that searching for
+// something being broadcast turns it up too. It waits until the page has
+// its list and nobody has started watching it, so that no index moves under
+// a video already playing.
+func (a *app) prependLive(p *page, vs []dy.Video) {
+	if p == nil || len(vs) == 0 || p.playing || p.idx > 0 {
+		return
+	}
+	have := make(map[string]bool, len(p.list))
+	for _, s := range p.list {
+		if s.v.ID != "" {
+			have[s.v.ID] = true
+		}
+	}
+	var head []*slot
+	for _, v := range vs {
+		if v.ID == "" || have[v.ID] {
+			continue
+		}
+		have[v.ID] = true
+		head = append(head, &slot{v: v})
+	}
+	if len(head) > 0 {
+		p.list = append(head, p.list...)
 	}
 }
 

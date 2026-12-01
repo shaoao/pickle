@@ -32,8 +32,8 @@ var douyinKeys = []playerKey{
 	{0, ui.KeyX, "X", "打开/关闭评论", func(a *app, s *slot) {
 		switch {
 		case s.v.Live != nil:
-		case a.sheet != nil:
-			a.sheet = nil
+		case a.sheet != nil && !a.sheet.exit:
+			a.closeSheet()
 		default:
 			a.comments(s)
 		}

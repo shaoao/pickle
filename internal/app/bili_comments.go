@@ -224,7 +224,7 @@ func (a *app) biliCommentRuns(c *ui.Context, b *biliApp, cm bili.Comment, size f
 		for i := head; i < len(segs); {
 			if s := segs[i]; isLink(s) {
 				offset += utf8.RuneCountInString(s.Text)
-				if ui.Link(c.Key(fmt.Sprintf("bcm-link:%d:%d", cm.RPID, i)), s.Text, "").FontSize(size).TextColor(biliMentionColor).Clicked() {
+				if ui.Link(c.Key(fmt.Sprintf("bcm-link:%d:%d", cm.RPID, i)), s.Text, "").FontSize(size).TextColor(biliMentionColor).DecorationColor(noUnderline).Clicked() {
 					switch s.Kind {
 					case bili.SegmentMention:
 						a.biliOpenSpace(s.MID, strings.TrimPrefix(s.Text, "@"), "")

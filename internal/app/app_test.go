@@ -295,12 +295,13 @@ func TestComments(t *testing.T) {
 	open := func() {
 		a.sheet = &sheet{total: 2, done: true, items: []dy.Comment{{Author: "甲", Text: "第一条", Replies: 3}, {Author: "乙", Text: "第二条"}}}
 		tt.Frame()
+		settleIn(tt) // it slides in from the right edge: its place is not final yet
 			if !tt.HasText("第一条") || !tt.HasText("评论 2") || !tt.HasText("展开 3 条回复") || tt.HasText("展开 0 条回复") {
 			t.Fatalf("panel shows %q", tt.Texts())
 		}
 	}
 	check := func(how string) {
-		tt.Frame()
+		settleIn(tt) // the panel slides back out before it is let go
 		if a.sheet != nil || a.paused || len(a.pages) != 2 {
 			t.Fatalf("after %s: open %v, paused %v, %d pages", how, a.sheet != nil, a.paused, len(a.pages))
 		}
@@ -311,6 +312,8 @@ func TestComments(t *testing.T) {
 	}
 	check("关闭评论")
 	open()
+	tt.Move(400, 300) // off the panel, onto the video: the rail shows with the pointer
+	tt.Frame()
 	if err := tt.Click("评论"); err != nil {
 		t.Fatal(err)
 	}
@@ -1155,6 +1158,96 @@ func TestLikeSave(t *testing.T) {
 	}
 	if len(sent) != 2 || sent[0] != "like 42 true" || sent[1] != "save 42 true" {
 		t.Fatalf("sent %q", sent)
+	}
+}
+
+// Unlike as well as like: the heart's animation follows the state, and takes
+// no press of the button for itself, so a video taken back is sent as taken
+// back, its count with it.
+func TestUnlike(t *testing.T) {
+	p := stub("推荐", 1)
+	p.list[0].v = dy.Video{ID: "42", Author: "作者", Likes: 10}
+	ready(t, p.list[0])
+	s := p.list[0]
+	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8)})
+	var sent []bool
+	a.setLiked = func(id string, on bool) error { sent = append(sent, on); return nil }
+	tt := newTester(a)
+	if err := tt.Click("点赞"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	waitFor(t, a, tt, func() bool { return !s.liking })
+	if !s.v.Liked || s.v.Likes != 11 || s.pop != 1 {
+		t.Fatalf("after the like: %+v, pops %d", s.v, s.pop)
+	}
+	if err := tt.Click("取消点赞"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	waitFor(t, a, tt, func() bool { return !s.liking })
+	if s.v.Liked || s.v.Likes != 10 || s.pop != 2 {
+		t.Fatalf("after taking it back: %+v, pops %d", s.v, s.pop)
+	}
+	if len(sent) != 2 || !sent[0] || sent[1] {
+		t.Fatalf("sent %v, want the like and then the take back", sent)
+	}
+}
+
+// A search shows the rooms on air Douyin found for it at the head of its
+// results, where Douyin puts them, once, and never under a video already
+// playing (2026-12-02).
+func TestSearchLiveRoomsComeFirst(t *testing.T) {
+	p := stub("搜索：猫", 2)
+	p.list[0].v.ID, p.list[1].v.ID = "v1", "v2"
+	a := withRoots(&app{pages: []*page{p}})
+	live := dy.Video{ID: "live:9", Author: "主播丙", Live: &dy.Live{RoomID: "9"}}
+	a.prependLive(p, []dy.Video{live, {ID: "v1"}}) // v1 is already there
+	if len(p.list) != 3 || p.list[0].v.ID != "live:9" || p.list[1].v.ID != "v1" || p.list[2].v.ID != "v2" {
+		t.Fatalf("after putting the rooms first: %d videos, %q", len(p.list), p.list[0].v.ID)
+	}
+	a.prependLive(p, []dy.Video{live}) // again: nothing doubled
+	if len(p.list) != 3 {
+		t.Fatalf("the same room put in twice: %d", len(p.list))
+	}
+	p.playing = true
+	a.prependLive(p, []dy.Video{{ID: "live:10"}})
+	if len(p.list) != 3 || p.list[0].v.ID != "live:9" {
+		t.Fatal("the list moved under a video already playing")
+	}
+}
+
+// The volume slider stays out while the pointer crosses from the speaker to
+// it, and goes in only once the pointer is well away: it used to vanish in
+// the gap between them (2026-12-02).
+func TestVolumeStaysOpenAcrossTheGap(t *testing.T) {
+	p := stub("推荐", 1)
+	ready(t, p.list[0])
+	a := withRoots(&app{pages: []*page{p}})
+	tt := newTester(a)
+	tt.Move(400, 300) // on the video: the bar comes up with the pointer
+	tt.Frame()
+	r, ok := tt.Find("静音")
+	if !ok {
+		t.Fatal("no speaker in the bar")
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	tt.Move(x, y)
+	tt.Frame()
+	if !a.volumeOpen {
+		t.Fatal("the slider did not come out on the speaker")
+	}
+	for _, up := range []float32{-6, -12, -20, -40, -80} {
+		tt.Move(x, y+up)
+		tt.Frame()
+		if !a.volumeOpen {
+			t.Fatalf("the slider went in %0.f above the speaker, short of the slider", -up)
+		}
+	}
+	tt.Move(x, y-260)
+	tt.Frame()
+	if a.volumeOpen {
+		t.Fatal("the slider stayed out far from the speaker")
 	}
 }
 

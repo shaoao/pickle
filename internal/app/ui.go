@@ -335,6 +335,8 @@ func (a *app) view(c *ui.Context) {
 							a.commentPanel(c, a.sheet)
 						case a.liveChat != nil && !a.liveChat.hidden && !a.clear:
 							a.liveMessagePanel(c, a.liveChat)
+						case p.plays():
+							a.commentPanel(c, nil) // shut, but there to slide in from
 						}
 					})
 				})
@@ -678,12 +680,7 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 // avatar is an account's picture in a circle, or its name's first character
 // while it loads, in p's colors: vid's over a video.
 func (a *app) avatar(c *ui.Context, p palette, url, name string, size float32) {
-	live := a.isLiveUser(name)
 	box := ui.Box(c).Size(size, size).Radius(size / 2).Clip().Background(p.press).Center()
-	if live { // a ring that breathes, so a live face reads at a glance
-		t := box.Loop("live-pulse", 1600*time.Millisecond, ui.EaseInOut)
-		box.Border(max(1.5, size*0.055), liveAccent.Alpha(0.5+0.5*float32(t)))
-	}
 	box.Children(func() {
 		if bmp := a.img.getSized(url, avatarEdge); bmp != nil {
 			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
@@ -694,45 +691,7 @@ func (a *app) avatar(c *ui.Context, p palette, url, name string, size float32) {
 			}
 			ui.Text(c, ch).FontSize(size * 0.44).FontWeight(600).TextColor(p.muted)
 		}
-		if live {
-			h := min(max(size*0.28, 10), 15)
-			ui.Row(c).Absolute().Top(size * 0.06).Left(0).Right(0).Center().Children(func() {
-				ui.Row(c).Height(h).Padding(0, h*0.3, 0, h*0.3).Radius(h/2).Center().Background(liveAccent).
-					Children(func() {
-						ui.Text(c, "Live").FontSize(max(h*0.58, 7.5)).FontWeight(700).TextColor(white).SingleLine()
-					})
-			})
-		}
 	})
-}
-
-// isLiveUser reports whether the account name is one known to be live: a
-// room in the feeds, whose author it is (liveUsers).
-func (a *app) isLiveUser(name string) bool {
-	return name != "" && a.liveUsers[name]
-}
-
-// markLive notes the authors of the rooms in p's videos, so that their faces
-// wear the live ring wherever they show, not only in the room itself.
-func (a *app) markLive(p *page) {
-	if p == nil {
-		return
-	}
-	for _, s := range p.list {
-		v := s.v
-		if v.Live == nil || v.Live.Ended {
-			continue
-		}
-		for _, n := range []string{v.Author, v.Live.OwnerID, v.AuthorID} {
-			if n == "" {
-				continue
-			}
-			if a.liveUsers == nil {
-				a.liveUsers = map[string]bool{}
-			}
-			a.liveUsers[n] = true
-		}
-	}
 }
 
 // topBar holds the way back with the page's name, and the search field in
@@ -2079,6 +2038,23 @@ func (a *app) speedMenu(c *ui.Context) {
 	})
 }
 
+// volumeNear reports whether the pointer is close enough to the speaker b,
+// or to the slider it opens, to keep the slider out: the button's own box
+// and the panel's, each a little wider, so that the pointer crosses from one
+// to the other without the panel going in between.
+func (a *app) volumeNear(b ui.Element) bool {
+	if b.Hovered() {
+		return true
+	}
+	bx, by, _ := b.PointerPosition()
+	r := b.Bounds()
+	px, py := r.X+bx, r.Y+by
+	near := func(r ui.Rect, pad float32) bool {
+		return r.W > 0 && px >= r.X-pad && px <= r.X+r.W+pad && py >= r.Y-pad && py <= r.Y+r.H+pad
+	}
+	return near(r, 6) || near(a.volumeRect, 14)
+}
+
 // volumeButton shows the volume, muted or not. It opens its slider while the
 // pointer is on it or on the slider, and the speaker itself mutes on a
 // press, so that the bar has no second speaker in a popup to reach for
@@ -2095,12 +2071,16 @@ func (a *app) volumeButton(c *ui.Context) {
 		}
 		a.setVolume(a.volume, !a.muted)
 	}
-	a.volumeOpen = b.Hovered() || a.volumePanelHover || a.volumeDrag
-	// both are set again below while the panel is built; with it closed
-	// they would otherwise keep it open forever
-	a.volumePanelHover, a.volumeDrag = false, false
+	// The slider shows while the pointer is near the speaker or on the
+	// slider, the band between them counted too: without it the panel
+	// vanished as the pointer crossed the gap to reach the slider it came
+	// for (2026-12-02). The band is the panel's place as of the last frame,
+	// cleared here and set again below while it is built, so a closed panel
+	// leaves nothing to be near.
+	a.volumeOpen = a.volumeNear(b) || a.volumeDrag
+	a.volumeRect, a.volumeDrag = ui.Rect{}, false
 	ui.PopoverBase(c.Key("volume-menu"), b, &a.volumeOpen, func(panel ui.Element) {
-		a.volumePanelHover = panel.Hovered()
+		a.volumeRect = panel.Bounds()
 		panel.AttachTo(b, ui.AnchorTop, ui.AnchorBottom).Padding(6).Gap(2).Width(48).Radius(10).
 			Background(ui.Hex("#2b2b2e")).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.4)).
 			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.96, Y: 4}, Exit: &ui.Motion{Scale: 0.98}})
@@ -2215,10 +2195,12 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		shares := count(s.v.Shares)
 		if s.v.Live == nil { // a room has no counts, nor comments the client reads
 			liked := s.v.Liked
-			if b := actionWith("like", iconHeartFill, onOff(liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(liked, vid.accent, white),
-				func(b ui.Element) { heartPop(c, b, icon, onOff(liked, vid.accent, white), !liked) }); s.liking {
+			b := actionWith("like", iconHeartFill, onOff(liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(liked, vid.accent, white),
+				func(b ui.Element) { heartPop(c, b, icon, onOff(liked, vid.accent, white), liked, s.pop) })
+			if s.liking {
 				b.Opacity(0.55)
-			} else if b.Clicked() {
+			}
+			if b.Clicked() {
 				a.like(s)
 			}
 			color := white
@@ -2226,10 +2208,10 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 				color = vid.accent
 			}
 			if action("comments", iconComment, "评论", count(s.v.Comments), color).Clicked() {
-				if a.sheet != nil {
-					a.sheet = nil
-				} else {
+				if a.sheet == nil || a.sheet.exit { // opening, or back before it quite went
 					a.comments(s)
+				} else {
+					a.closeSheet()
 				}
 			}
 			if b := action("collects", iconStar, onOff(s.v.Saved, "取消收藏", "收藏"), count(s.v.Collects), onOff(s.v.Saved, starColor, white)); s.saving {
@@ -2460,23 +2442,62 @@ func sideW(winW float32) float32 {
 // commentPanel is the comments of the video beside it, loaded a page at a time.
 // It slides out from the right edge as it opens and back into it as it
 // closes, the video taking its room the while (2026-12-02).
+// commentPanel is the comments beside the video, or the closed edge they
+// slide in from: it is built whether or not there are any, so that the clip
+// keeps its place and the slide has somewhere to start and end. The panel
+// and the room it takes come in together — the clip grows to the panel's
+// width as the panel slides in from the right edge, and shrinks again as it
+// slides back out, so the video beside it widens smoothly, never jumping
+// (2026-12-02).
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	winW, _ := c.Size()
 	panelW := sideW(winW)
-	tr := ui.ElementTransition{
-		Duration: 240 * time.Millisecond,
-		Ease:     func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) },
-		Exit:     &ui.Motion{Opacity: 0, X: panelW},
+	slide := ui.Animation{
+		Duration: 280 * time.Millisecond,
+		Ease:     func(x float32) float32 { return x * x * (3 - 2*x) }, // in and out gently, no jolt at either end
 	}
-	if sh.enter { // opened just now, rather than put back as it was
-		tr.Enter = &ui.Motion{Opacity: 0, X: panelW}
+	wrap := ui.Row(c.Key("comments-clip")).Clip().Shrink(0).AlignItems(ui.Stretch)
+	open := sh != nil && !sh.exit
+	target := float32(0)
+	if open {
+		target = 1
 	}
-	sh.enter = false
-	a.commentPanelBody(c, sh, panelW).Transition(tr)
+	t := wrap.AnimateTo("panel-slide", target, slide)
+	if sh != nil && !open && t <= 0.004 { // slid out: let it go for good
+		t, a.sheet, sh = 0, nil, nil
+	}
+	// The closed clip takes no room at all: its margin eats the row's gap, so
+	// that a video without comments keeps the room they would have taken.
+	wrap.Width(panelW * t).Margin(0, 0, 0, -16*(1-t))
+	wrap.Children(func() {
+		if sh == nil {
+			ui.Box(c).Width(panelW)
+			return
+		}
+		// Laid out at its full width and held against the clip's right edge,
+		// whatever of it shows: its rows never reflow as it slides, only its
+		// edge comes into view.
+		a.commentPanelBody(c, sh, panelW).Absolute().Top(0).Right(0).Bottom(0).Translate((1-t)*panelW, 0)
+	})
 }
 
-// commentPanelBody is the comment panel itself, of the width the panel is
-// given.
+// everyoneRow is Douyin's 「大家都在搜」 above the comments: what the rest of
+// the room is searching for, from the video's own words, a press away from
+// the results.
+func (a *app) everyoneRow(c *ui.Context, sh *sheet, panelW float32) {
+	b := ui.ButtonBase(c.Key("everyone")).Width(panelW-2*cmPadX).Height(30).Margin(0, cmPadX, 8, cmPadX).PaddingX(10).Radius(7).
+		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label("大家都在搜：" + sh.search)
+	b.Background(b.AnimateColor("bg", onOff(b.Hovered(), pal.press, pal.hover), ui.Animation{Duration: 120 * time.Millisecond}))
+	b.Children(func() {
+		ui.Text(c, "大家都在搜：").FontSize(12.5).TextColor(pal.muted).SingleLine()
+		ui.Text(c, sh.search).FontSize(12.5).TextColor(ui.Hex("#f9cc66")).SingleLine().Shrink(1).MinWidth(0)
+		ui.Icon(c, iconSearch).Size(12, 12).TextColor(pal.faint).Margin(0, 0, 0, 4)
+	})
+	if b.Clicked() {
+		a.search(sh.search)
+	}
+}
+
 func (a *app) commentPanelBody(c *ui.Context, sh *sheet, panelW float32) ui.Element {
 	return ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
 		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
@@ -2517,9 +2538,12 @@ func (a *app) commentPanelBody(c *ui.Context, sh *sheet, panelW float32) ui.Elem
 			}
 			ui.Box(c).Grow(1)
 			if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
-				a.sheet = nil
+				a.closeSheet()
 			}
 		})
+		if !sh.related && !sh.mixTab && sh.search != "" {
+			a.everyoneRow(c, sh, panelW)
+		}
 		if sh.mixTab && sh.mixPage != nil {
 			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 				listFoot(c)
@@ -3040,8 +3064,10 @@ func (a *app) linkText(c *ui.Context, key, text string, size float32, color ui.C
 				style(ui.RichText(c, spans(text[last:m[0]])...))
 			}
 			tok := text[m[0]:m[1]]
+			// no underline under the pointer: the color alone says it opens,
+			// and a line through 话题 looks like a typo (2026-12-02)
 			link := ui.Link(c.Key(fmt.Sprintf("%s:%d", key, m[0])), tok, "").
-				FontSize(size).TextColor(ui.Hex("#f9cc66")).Cursor(ui.CursorPointer)
+				FontSize(size).TextColor(ui.Hex("#f9cc66")).DecorationColor(noUnderline).Cursor(ui.CursorPointer)
 			if shadow {
 				link.TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.45))
 			}
@@ -3083,11 +3109,14 @@ func (a *app) authorTag(c *ui.Context, v dy.Video, size float32, base, hover ui.
 }
 
 // starColor is a saved video's star, as Douyin's.
+// noUnderline is the decoration color of a link whose underline would only
+// clutter the text it marks: a pink 话题 or @name reads as a link by its
+// color alone (2026-12-02). One step from clear rather than clear itself,
+// which the text stack takes for "no color set" and draws in the text's.
+var noUnderline = ui.RGBA(0, 0, 0, 1)
+
 var starColor = ui.Hex("#ffb802")
 
-// liveAccent is the pink Douyin marks a live room with, which rings the face
-// of whoever is live.
-var liveAccent = ui.Hex("#fe2c55")
 
 // onOff is yes when on, else no.
 func onOff[T any](on bool, yes, no T) T {
@@ -3295,13 +3324,16 @@ func iconButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label
 // heartPop is the like heart of the button b. Taken, it springs out past its
 // size under a soft halo while a thin ring widens round it and fades; taken
 // back, it dips and a ring closes in, quieter (2026-12-02). like says which
-// of the two the press did.
-func heartPop(c *ui.Context, b ui.Element, size float32, color ui.Color, like bool) {
+// of the two the like became, pop counts the changes: the animation follows
+// the state rather than the press, so it never takes a click of its own.
+func heartPop(c *ui.Context, b ui.Element, size float32, color ui.Color, like bool, pop int) {
 	key := "heart-pop"
 	if !like {
 		key = "heart-unpop"
 	}
-	if b.Clicks() > 0 {
+	seen := ui.Local(b, "pop-seen", func() int { return pop })
+	if *seen != pop {
+		*seen = pop
 		b.Jump(key, 0)
 	}
 	q := 1 - b.AnimateTo(key, 1, ui.Snappy) // 1 as it is pressed, 0 at rest, under 0 as it settles

@@ -195,7 +195,7 @@ func (a *app) liveMessagePanel(c *ui.Context, chat *liveRoomView) {
 			if !chat.signedIn {
 				ui.Text(c, "登录后可发言和看礼物").FontSize(11).TextColor(pal.muted)
 			}
-			if ui.Link(c.Key("gift"), "送礼", "").FontSize(12).TextColor(commentLinkColor).Clicked() {
+			if ui.Link(c.Key("gift"), "送礼", "").FontSize(12).TextColor(commentLinkColor).DecorationColor(noUnderline).Clicked() {
 				if chat.signedIn {
 					a.openLiveGifts(chat)
 				} else {

@@ -1039,6 +1039,44 @@ func (c *Client) SearchUsers(keyword string) ([]User, error) {
 	return out, nil
 }
 
+// SearchLive returns the rooms on air that Douyin finds for keyword, the
+// 直播 of a search, to show beside the videos it found. Each entry is a
+// room's own raw data, which room reads; Douyin may cut it short with an
+// ellipsis, which the JSON parser needs gone.
+func (c *Client) SearchLive(keyword string) ([]Video, error) {
+	var r struct {
+		status
+		Data []struct {
+			Type  int
+			Lives *struct {
+				Raw string `json:"rawdata"`
+			} `json:"lives"`
+		}
+	}
+	q := "search_channel=aweme_live_web&search_source=normal_search&query_correct_type=1&is_filter_search=0&offset=0&count=10&keyword=" + url.QueryEscape(keyword)
+	if err := c.getJSON("/aweme/v1/web/live/search/", q, &r); err != nil {
+		return nil, err
+	}
+	var out []Video
+	seen := map[string]bool{}
+	for _, d := range r.Data {
+		if d.Type != 1 || d.Lives == nil || d.Lives.Raw == "" {
+			continue
+		}
+		raw := []byte(strings.TrimSuffix(strings.TrimSpace(d.Lives.Raw), "..."))
+		v, ok := room(raw, false)
+		if !ok { // a room that is on air but says so in another way still plays
+			v, ok = room(raw, true)
+		}
+		if !ok || seen[v.ID] {
+			continue
+		}
+		seen[v.ID] = true
+		out = append(out, v)
+	}
+	return out, nil
+}
+
 // Suggest returns what the search box suggests for what is typed in it.
 func (c *Client) Suggest(keyword string) ([]string, error) {
 	var r struct {

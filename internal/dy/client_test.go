@@ -1,6 +1,7 @@
 package dy
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -604,6 +605,39 @@ func TestSearchHeldBack(t *testing.T) {
 	}
 	if want, _ := json.Marshal(SearchVerifyPath("猫")); !strings.Contains(w.scripts[0], strings.Trim(string(want), `"`)) {
 		t.Fatalf("page asked %q", w.scripts[0])
+	}
+}
+
+// A live search answers with rooms on air in their own raw data, which may
+// be cut short with an ellipsis; the rooms are read like any other, so that
+// a search can show them beside its videos.
+func TestSearchLive(t *testing.T) {
+	roomRaw := `{"id_str":"999","status":2,"title":"主播丙的直播间",` +
+		`"owner":{"id_str":"101","nickname":"主播丙","sec_uid":"sec-1","web_rid":"777888"},` +
+		`"stats":{"user_count_str":"1.2万"},` +
+		`"stream_url":{"live_core_sdk_data":{"pull_data":{"options":{"default_quality":{"name":"高清","sdk_key":"sd"},` +
+		`"qualities":[{"name":"高清","sdk_key":"sd","level":2}]},` +
+		`"stream_data":"{\"data\":{\"sd\":{\"main\":{\"hls\":\"https://cdn.test/sd.m3u8\"}}}}"}}}}`
+	b, err := json.Marshal(map[string]any{
+		"status_code": 0,
+		"data": []any{
+			map[string]any{"type": 1, "lives": map[string]any{"rawdata": roomRaw + "..."}},
+			map[string]any{"type": 2}, // not a room
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{http: &http.Client{Transport: funcRT(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(b))}, nil
+	})}, signer: sign.New(ua)}
+	c.login.Store(&login{cookie: "sessionid=s"})
+	vs, err := c.SearchLive("猫")
+	if err != nil || len(vs) != 1 {
+		t.Fatalf("search live: %v, %v", vs, err)
+	}
+	if v := vs[0]; v.Author != "主播丙" || v.Live == nil || v.Live.HLS != "https://cdn.test/sd.m3u8" {
+		t.Fatalf("room read: %+v", v)
 	}
 }
 
