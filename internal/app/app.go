@@ -47,6 +47,7 @@ type slot struct {
 	liveFreshAt time.Time // when LiveRoom last refreshed this live slot's streams
 	liveFrom    int       // the first of liveCandidates to open: those before showed no picture
 	saved       string    // what saving to Downloads came to: "" before the click
+	streamQ     string    // the definition this slot actually opened in (auto may fall back)
 
 	liking, saving bool // a like or a save of it on its way to Douyin
 
@@ -188,6 +189,8 @@ type page struct {
 	msg          string
 	paused       bool       // playback state while another page is open
 	authorID     string     // an author's works, where is_top is meaningful
+	mixID        string     // the series this page lists, when it is one
+	mixName      string     // that series' name, for its side panel
 	covers       coverShape // the shape of the covers Douyin serves this list, which its cards take
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
@@ -265,6 +268,7 @@ type app struct {
 	slides              int       // steps so far, each slide's own
 	swipeAt             time.Time // the last trackpad scroll of the swipe on the stage
 	sheet               *sheet    // the comments open beside the video, or nil
+	sheetLast           *sheet    // as of the last frame, so a new one slides in
 	group               groupPreview
 	picViewer           picViewer
 	liveChat            *liveRoomView
@@ -398,6 +402,8 @@ type app struct {
 
 	settingsOpen bool         // the settings dialog (settings.go)
 	settingsPage settingsPage // the page of it shown
+	settingsSeen settingsPage // the page it was built for last, so a change of page animates in
+	settingsIn   bool         // the page shown is yet to animate in (settings.go)
 	settingsFile string       // where the settings are kept, "" not to keep them
 	saved        settings     // as last written
 
@@ -1187,6 +1193,9 @@ type sheet struct {
 	draft   commentDraft       // the comment being composed at the bottom of the panel
 
 	related bool // the 相关推荐 tab shown rather than the comments
+	mixTab  bool // the 合集 tab shown, beside the comments
+	mixPage *page
+	enter   bool // opened just now, so it slides in from the right (ui.go)
 	v       dy.Video
 	rel     []dy.Video // the videos related to v, loaded once the tab shows
 	relNext dy.Pager[dy.Video]
@@ -1222,6 +1231,9 @@ func (a *app) comments(s *slot) {
 		s.comments = &sheet{total: s.v.Comments, next: next, done: next == nil, v: s.v}
 	}
 	a.sheet = s.comments
+	if a.sheetLast != a.sheet {
+		a.sheet.enter = true // it slides in from the right as it opens
+	}
 	if len(a.sheet.items) == 0 && a.sheet.next != nil { // not fetched ahead, or that failed: again
 		a.moreComments(a.sheet)
 	}
@@ -1358,11 +1370,62 @@ func (a *app) playRelated(i int) {
 	a.open(p)
 }
 
-// openMix opens v's series, unless p is it already.
+// openMix plays v's series with its episodes beside the video, as Douyin's
+// side list, rather than opening another grid page. The page's list is the
+// series, so the existing 连播 step and scroll move through the episodes.
 func (a *app) openMix(p *page, v dy.Video) {
-	if title := "合集：" + v.Mix.Name; p.title != title {
-		a.open(&page{title: title, next: a.c.MixVideos(v.Mix.ID), grid: true})
+	if v.Mix.ID == "" || a.c == nil {
+		return
 	}
+	if q := a.cur(); q != nil && q.mixID == v.Mix.ID {
+		a.showMix(q)
+		return
+	}
+	q := &page{title: "合集：" + v.Mix.Name, next: a.c.MixVideos(v.Mix.ID), mixID: v.Mix.ID, mixName: v.Mix.Name}
+	q.playing = true
+	if v.Mix.Episode > 0 {
+		q.idx = v.Mix.Episode - 1
+	}
+	a.open(q)
+	a.showMix(q)
+}
+
+// showMix opens the 合集 tab beside the video, its list the page's episodes.
+func (a *app) showMix(q *page) {
+	var v dy.Video
+	switch {
+	case q.idx >= 0 && q.idx < len(q.list):
+		v = q.list[q.idx].v
+	case len(q.list) > 0:
+		v = q.list[0].v
+	}
+	a.sheet = a.mixSheet(q, v)
+	a.fill()
+}
+
+// mixSheet is the comments panel of an episode, opened on the 合集 tab.
+func (a *app) mixSheet(q *page, v dy.Video) *sheet {
+	sh := &sheet{mixPage: q, mixTab: true, v: v, total: v.Comments}
+	if a.c != nil && v.ID != "" {
+		sh.next = a.c.Comments(v.ID)
+	} else {
+		sh.done = true
+	}
+	return sh
+}
+
+// playMix plays episode i of q in place, with the 合集 list still beside it.
+func (a *app) playMix(q *page, i int) {
+	if q == nil || i < 0 || i >= len(q.list) {
+		return
+	}
+	if q.idx >= 0 && q.idx < len(q.list) {
+		a.slides++
+		a.slide = &slide{n: a.slides, from: q.list[q.idx].v.Poster, to: q.list[i], dir: 1}
+	}
+	q.idx, q.playing, a.paused = i, true, false
+	a.sheet = a.mixSheet(q, q.list[i].v)
+	a.fill()
 }
 
 func (a *app) moreComments(sh *sheet) {
@@ -2125,7 +2188,29 @@ func (a *app) prepare(s *slot) {
 				v.Qualities = fv.Qualities
 			}
 		}
-		pl, err := a.build(ctx, v, quality, resume, from, preload)
+		steps := []string{quality}
+		if quality == "" || quality == "智能" {
+			if names := autoQualitySteps(v); len(names) > 1 {
+				steps = append([]string{""}, names[1:]...) // finest, then one step down at a time
+			}
+		}
+		var pl players
+		var err error
+		usedQ := quality
+		for i, q := range steps {
+			warm := preload
+			if i > 0 {
+				warm = nil // only the first attempt takes the warmed asset
+			}
+			pl, err = a.build(ctx, v, q, resume, from, warm)
+			if err == nil {
+				usedQ = q
+				break
+			}
+			if ctx.Err() != nil {
+				break
+			}
+		}
 		if err != nil && cached && refreshedVideo == nil && v.Live == nil && v.ID != "" && a.c != nil && ctx.Err() == nil {
 			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
@@ -2169,6 +2254,12 @@ func (a *app) prepare(s *slot) {
 			s.players, s.err = pl, err
 			if err == nil {
 				s.lastAt, s.resume = resume, 0
+				s.streamQ = usedQ
+				if s.streamQ == "" {
+					s.streamQ = videoQuality(s.v, quality).Name
+				}
+			} else {
+				s.streamQ = ""
 			}
 			if s.live != nil && s.v.Live == nil {
 				s.live.SetSpeed(a.rate())
@@ -2222,11 +2313,15 @@ func fileName(platform string, v dy.Video) string {
 var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P": 1}
 
 // videoQuality is what v plays in for the definition chosen: the one named,
-// else the best below it, as 1080P for 4K where the video has none, else
-// Douyin's pick (智能), which has no name. The bar shows its name.
+// else the best below it, as 1080P for 4K where the video has none. 智能 picks
+// the finest definition the video has, so clarity comes first; prepare falls
+// back a step at a time when a stream will not open.
 func videoQuality(v dy.Video, quality string) dy.Quality {
 	pick := dy.Quality{URL: v.PlayURL}
 	if quality == "" || quality == "智能" {
+		if best, ok := finestQuality(v); ok {
+			return best
+		}
 		return pick
 	}
 	for _, q := range v.Qualities {
@@ -2246,6 +2341,36 @@ func videoQuality(v dy.Video, quality string) dy.Quality {
 		}
 	}
 	return pick
+}
+
+// finestQuality is the clearest definition v offers, if it offers any.
+func finestQuality(v dy.Video) (dy.Quality, bool) {
+	var best dy.Quality
+	for _, q := range v.Qualities {
+		if q.URL == "" {
+			continue
+		}
+		if best.URL == "" || qualityRank[q.Name] > qualityRank[best.Name] {
+			best = q
+		}
+	}
+	return best, best.URL != ""
+}
+
+// autoQualitySteps is the order 智能 tries: the finest first, then each lower
+// step, as far as the video goes.
+func autoQualitySteps(v dy.Video) []string {
+	seen := map[string]bool{}
+	var out []string
+	for rank := 5; rank >= 1; rank-- {
+		for _, q := range v.Qualities {
+			if q.URL != "" && qualityRank[q.Name] == rank && !seen[q.Name] {
+				seen[q.Name] = true
+				out = append(out, q.Name)
+			}
+		}
+	}
+	return out
 }
 
 func liveCandidates(v dy.Video, quality string, preferH264 bool) []string {
@@ -2602,6 +2727,8 @@ func (a *app) step(d int) {
 	}
 	a.lastNav = now
 	keepSheet, relatedTab := a.sheet != nil, a.sheet != nil && a.sheet.related
+	mixPage := a.sheet != nil && a.sheet.mixPage == p
+	mixTab := mixPage && a.sheet.mixTab
 	if p.idx < len(p.list) { // past the end, 载入中… shows: nothing slides away
 		a.slides++
 		a.slide = &slide{n: a.slides, from: p.list[p.idx].v.Poster, to: p.list[i], dir: d}
@@ -2610,9 +2737,16 @@ func (a *app) step(d int) {
 	if p.from != nil {
 		p.from.emptyBatches = 0
 	}
-	if keepSheet {
+	switch {
+	case mixPage:
+		a.sheet = a.mixSheet(p, p.list[i].v)
+		a.sheet.mixTab = mixTab
+		if !mixTab && len(a.sheet.items) == 0 {
+			a.moreComments(a.sheet)
+		}
+	case keepSheet:
 		a.followSheet(p.list[i], relatedTab)
-	} else {
+	default:
 		a.sheet = nil
 	}
 	a.fill()
@@ -2705,6 +2839,35 @@ func (a *app) suggest() {
 					a.post(func() { a.sugs, a.sugFor = ws, q })
 				}
 			}()
+		})
+	}()
+}
+
+// openMentionName opens the author named in a caption's @mention: Douyin's
+// captions carry no sec_uid, so the name is searched and the exact match, else
+// the first account found, opens.
+func (a *app) openMentionName(name string) {
+	name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+	if name == "" || a.c == nil {
+		return
+	}
+	p := a.cur()
+	go func() {
+		us, err := a.c.SearchUsers(name)
+		a.post(func() {
+			if err == nil {
+				for _, u := range us {
+					if u.Name == name {
+						a.openAuthor(p, u.Name, u.ID)
+						return
+					}
+				}
+				if len(us) > 0 {
+					a.openAuthor(p, us[0].Name, us[0].ID)
+					return
+				}
+			}
+			a.search("@" + name)
 		})
 	}()
 }

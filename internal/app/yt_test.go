@@ -395,7 +395,7 @@ func TestYTModeSwitchLazyInitAndPersistence(t *testing.T) {
 	waitYTPost(t, a, tt, func() bool {
 		return a.yt != nil && a.yt.home.loaded && len(a.yt.home.items) == 1
 	})
-	if a.mode != modeYouTube || a.windowTitle() != "MyYouTube" || a.brandLogo() != youtubeLogo {
+	if a.mode != modeYouTube || a.windowTitle() != "Pickle · YouTube" || a.brandLogo() != youtubeLogo {
 		t.Fatalf("mode=%v title=%q logo=%v", a.mode, a.windowTitle(), a.brandLogo())
 	}
 	if p := paletteFor(true, modeYouTube); p.accent != youtubeAccent {

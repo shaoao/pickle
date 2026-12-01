@@ -514,8 +514,6 @@ func (a *app) topRight(c *ui.Context) {
 	if b := row.Bounds(); b.W > 0 {
 		measured(c, &a.topRightX, b.X)
 	}
-	w, _ := c.Size()
-	nameW := onOff(w < 1100, float32(56), 100) // the search field's, in a narrow window
 	row.Children(func() {
 		a.updatePill(c)
 		themeIcon := onOff(pal.dark, iconSun, iconMoon)
@@ -557,11 +555,10 @@ func (a *app) topRight(c *ui.Context) {
 			case a.signedIn || a.me.Name != "":
 				mine := a.mine[a.mineTab]
 				on := a.isMine(a.pages[0])
-				b := ui.ButtonBase(c.Key("account")).Height(32).Padding(0, 11, 0, 5).Gap(7).Radius(16).
-					AlignItems(ui.Center).FocusRing(false).Label(onOff(mine != nil, "我的", a.me.Name)) // 我的 once it can open
+				b := ui.ButtonBase(c.Key("account")).Size(32, 32).Radius(16).Center().FocusRing(false).
+					Cursor(ui.CursorPointer).Label(onOff(mine != nil, "我的", a.me.Name)).Tooltip(a.me.Name) // 我的 once it can open
 				b.Background(onOff(on || b.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, onOff(on, pal.tabActiveBd, pal.pillBorder)).Children(func() {
-					a.avatar(c, pal, a.me.Avatar, a.me.Name, 22)
-					ui.Text(c, a.me.Name).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(pal.text).SingleLine().MaxWidth(nameW)
+					a.avatar(c, pal, a.me.Avatar, a.me.Name, 24)
 				})
 				if b.Clicked() && mine != nil {
 					a.showMine(a.mineTab)
@@ -580,13 +577,13 @@ func (a *app) topRight(c *ui.Context) {
 		} else if a.mode == modeBili && a.bili != nil {
 			b := a.bili
 			if b.signedIn {
-				btn := ui.ButtonBase(c.Key("bili-account")).Height(32).Padding(0, 11, 0, 5).Gap(7).Radius(16).
-					AlignItems(ui.Center).FocusRing(false).Label(biliFirstNonEmpty(b.account.Name, "B站账号"))
+				btn := ui.ButtonBase(c.Key("bili-account")).Size(32, 32).Radius(16).Center().FocusRing(false).
+					Cursor(ui.CursorPointer).Label(biliFirstNonEmpty(b.account.Name, "B站账号")).
+					Tooltip(biliFirstNonEmpty(b.account.Name, "B站账号"))
 				on := b.accountOpen
 				btn.Background(onOff(on || btn.Hovered(), pal.pillHoverBg, pal.pillBg)).
 					Border(1, onOff(on || b.account.IsVIP(), pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
-					a.biliAvatar(c, b, b.account.Avatar, b.account.Name, 22)
-					ui.Text(c, biliFirstNonEmpty(b.account.Name, "已登录")).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(pal.text).SingleLine().MaxWidth(nameW)
+					a.biliAvatar(c, b, b.account.Avatar, b.account.Name, 24)
 				})
 				if btn.Clicked() {
 					b.accountOpen = !b.accountOpen
@@ -605,13 +602,13 @@ func (a *app) topRight(c *ui.Context) {
 		} else if a.mode == modeYouTube && a.yt != nil {
 			y := a.yt
 			if y.signedIn {
-				btn := ui.ButtonBase(c.Key("yt-account")).Height(32).Padding(0, 11, 0, 5).Gap(7).Radius(16).
-					AlignItems(ui.Center).FocusRing(false).Label(ytFirstNonEmpty(y.account.Name, "YouTube 账号"))
+				btn := ui.ButtonBase(c.Key("yt-account")).Size(32, 32).Radius(16).Center().FocusRing(false).
+					Cursor(ui.CursorPointer).Label(ytFirstNonEmpty(y.account.Name, "YouTube 账号")).
+					Tooltip(ytFirstNonEmpty(y.account.Name, "YouTube 账号"))
 				on := y.accountOpen
 				btn.Background(onOff(on || btn.Hovered(), pal.pillHoverBg, pal.pillBg)).
 					Border(1, onOff(on, pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
-					a.ytAvatar(c, y, y.account.Avatar, y.account.Name, 22)
-					ui.Text(c, ytFirstNonEmpty(y.account.Name, "已登录")).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(pal.text).SingleLine().MaxWidth(nameW)
+					a.ytAvatar(c, y, y.account.Avatar, y.account.Name, 24)
 				})
 				if btn.Clicked() {
 					y.accountOpen = !y.accountOpen
@@ -630,13 +627,13 @@ func (a *app) topRight(c *ui.Context) {
 		} else if a.mode == modeRenren && a.rr != nil {
 			r := a.rr
 			if r.signedIn {
-				btn := ui.ButtonBase(c.Key("rr-account")).Height(32).Padding(0, 11, 0, 5).Gap(7).Radius(16).
-					AlignItems(ui.Center).FocusRing(false).Label(rrFirstNonEmpty(r.account.Nickname, "人人视频账号"))
+				btn := ui.ButtonBase(c.Key("rr-account")).Size(32, 32).Radius(16).Center().FocusRing(false).
+					Cursor(ui.CursorPointer).Label(rrFirstNonEmpty(r.account.Nickname, "人人视频账号")).
+					Tooltip(rrFirstNonEmpty(r.account.Nickname, "人人视频账号"))
 				on := r.accountOpen
 				btn.Background(onOff(on || btn.Hovered(), pal.pillHoverBg, pal.pillBg)).
 					Border(1, onOff(on || r.account.IsVIP, pal.accent.Alpha(0.5), pal.pillBorder)).Children(func() {
-					a.rrAvatar(c, r, r.account.Avatar, r.account.Nickname, 22)
-					ui.Text(c, rrFirstNonEmpty(r.account.Nickname, "已登录")).FontSize(12.5).FontWeight(onOff(on, 600, 500)).TextColor(pal.text).SingleLine().MaxWidth(nameW)
+					a.rrAvatar(c, r, r.account.Avatar, r.account.Nickname, 24)
 				})
 				if btn.Clicked() {
 					r.accountOpen = !r.accountOpen

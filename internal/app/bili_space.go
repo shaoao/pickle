@@ -236,10 +236,10 @@ func (a *app) biliDynamicView(c *ui.Context, b *biliApp) {
 		ui.Text(c, "关注动态").FontSize(17).FontWeight(700).TextColor(pal.strong)
 		ui.Text(c, "你关注的 UP 主最新视频投稿").FontSize(12.5).TextColor(pal.faint).Grow(1).SingleLine()
 		rb := ui.ButtonBase(c.Key("bili-dyn-refresh")).Height(30).PaddingX(12).Gap(5).Radius(6).
-			AlignItems(ui.Center).FocusRing(false).Label("刷新动态")
+			AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).Label("刷新动态")
 		rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 		rb.Children(func() {
-			ui.Icon(c, iconRefresh).Size(13, 13).TextColor(pal.text)
+			refreshIcon(c, rb, 13, pal.text)
 			ui.Text(c, "刷新").FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
 		})
 		if rb.Clicked() {
@@ -544,10 +544,10 @@ func (a *app) biliMineView(c *ui.Context, b *biliApp) {
 			}
 			ui.Spacer(c)
 			rb := ui.ButtonBase(c.Key("bili-mine-refresh")).Height(30).PaddingX(12).Gap(5).Radius(6).
-				AlignItems(ui.Center).FocusRing(false).Label("刷新")
+				AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).Label("刷新")
 			rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 			rb.Children(func() {
-				ui.Icon(c, iconRefresh).Size(13, 13).TextColor(pal.text)
+				refreshIcon(c, rb, 13, pal.text)
 				ui.Text(c, "刷新").FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
 			})
 			if rb.Clicked() {

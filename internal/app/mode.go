@@ -76,19 +76,19 @@ func (a *app) isShortVideo() bool {
 func (a *app) windowTitle() string {
 	switch a.mode {
 	case modeHongguo:
-		return "MyHongguo"
+		return "Pickle · 红果"
 	case modeTikTok:
-		return "MyTikTok"
+		return "Pickle · TikTok"
 	case modeBili:
-		return "MyBili"
+		return "Pickle · B站"
 	case modeYouTube:
-		return "MyYouTube"
+		return "Pickle · YouTube"
 	case modeRenren:
-		return "MyRenren"
+		return "Pickle · 人人"
 	case modeTVBox:
-		return "MyTV"
+		return "Pickle · TV"
 	}
-	return "MyDouyin"
+	return "Pickle"
 }
 
 func (a *app) brandLogo() *ui.Bitmap {
@@ -689,49 +689,49 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 		{
 			mode:     modeDouyin,
 			icon:     logo,
-			title:    "MyDouyin",
+			title:    "Pickle",
 			subtitle: "刷抖音 · 直播 · 精选",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘1", "Ctrl+1"),
 		},
 		{
 			mode:     modeHongguo,
 			icon:     hongguoLogo,
-			title:    "MyHongguo",
+			title:    "Pickle · 红果",
 			subtitle: "免费短剧 · 漫剧 · 榜单",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘2", "Ctrl+2"),
 		},
 		{
 			mode:     modeTikTok,
 			icon:     tiktokLogo,
-			title:    "MyTikTok",
+			title:    "Pickle · TikTok",
 			subtitle: "For You · 字幕翻译 · 直播",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘3", "Ctrl+3"),
 		},
 		{
 			mode:     modeBili,
 			icon:     biliLogo,
-			title:    "MyBili",
+			title:    "Pickle · B站",
 			subtitle: "B站首页 · 热门 · 弹幕",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘4", "Ctrl+4"),
 		},
 		{
 			mode:     modeYouTube,
 			icon:     youtubeLogo,
-			title:    "MyYouTube",
+			title:    "Pickle · YouTube",
 			subtitle: "YouTube · 双语字幕 · 订阅",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘5", "Ctrl+5"),
 		},
 		{
 			mode:     modeRenren,
 			icon:     renrenLogo,
-			title:    "MyRenren",
+			title:    "Pickle · 人人",
 			subtitle: "人人视频 · 美剧韩剧 · 弹幕",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘6", "Ctrl+6"),
 		},
 		{
 			mode:     modeTVBox,
 			icon:     tvboxLogo,
-			title:    "MyTV",
+			title:    "Pickle · TV",
 			subtitle: "TVBox 订阅 · T4 / CMS · 直播",
 			hint:     onOff(runtime.GOOS == "darwin", "⌘7", "Ctrl+7"),
 		},

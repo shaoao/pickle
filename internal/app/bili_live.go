@@ -574,10 +574,10 @@ func (a *app) biliLiveLobbyView(c *ui.Context, b *biliApp) {
 		ui.Text(c, "bilibili 直播").FontSize(17).FontWeight(700).TextColor(pal.strong)
 		ui.Text(c, "原生 HLS 直播流与实时弹幕互动").FontSize(12.5).TextColor(pal.faint).Grow(1).SingleLine()
 		rb := ui.ButtonBase(c.Key("bili-live-refresh")).Height(30).PaddingX(12).Gap(5).Radius(6).
-			AlignItems(ui.Center).FocusRing(false).Label("换一换")
+			AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).Label("换一换")
 		rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 		rb.Children(func() {
-			ui.Icon(c, iconRefresh).Size(13, 13).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
+			refreshIcon(c, rb, 13, onOff(rb.Hovered(), pal.accent, pal.text))
 			ui.Text(c, "换一换").FontSize(12.5).FontWeight(500).TextColor(onOff(rb.Hovered(), pal.accent, pal.text)).SingleLine()
 		})
 		if rb.Clicked() {

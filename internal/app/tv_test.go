@@ -436,7 +436,7 @@ func TestTVModeWiring(t *testing.T) {
 		}
 	}
 	a := &app{mode: modeTVBox}
-	if modeTVBox.String() != "tvbox" || a.windowTitle() != "MyTV" || a.brandLogo() != tvboxLogo {
+	if modeTVBox.String() != "tvbox" || a.windowTitle() != "Pickle · TV" || a.brandLogo() != tvboxLogo {
 		t.Fatalf("mode identity: %s %s", modeTVBox.String(), a.windowTitle())
 	}
 	if paletteFor(true, modeTVBox).accent != tvboxAccent || hubSourceColor(hub.TVBox) != tvboxAccent {

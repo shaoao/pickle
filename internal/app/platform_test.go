@@ -39,11 +39,11 @@ func TestMyTikTokModeIsolatesState(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("切换到 MyTikTok"); err != nil {
+	if err := tt.Click("切换到 Pickle · TikTok"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.mode != modeTikTok || !a.isTikTok() || a.windowTitle() != "MyTikTok" {
+	if a.mode != modeTikTok || !a.isTikTok() || a.windowTitle() != "Pickle · TikTok" {
 		t.Fatalf("brand menu did not enter MyTikTok: mode=%v title=%q", a.mode, a.windowTitle())
 	}
 	if a.cur() != a.ttFeed {

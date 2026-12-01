@@ -393,6 +393,7 @@ func (a *app) view(c *ui.Context) {
 	if a.isShortVideo() && a.pip != nil { // 小窗 follows what this window plays
 		a.pip.Invalidate()
 	}
+	a.sheetLast = a.sheet // so the next opening knows it is one
 }
 
 // The search field's room in the top bar, between what is at its left (back
@@ -581,7 +582,7 @@ func (a *app) mineHeader(c *ui.Context) {
 	ui.Row(c).Height(40).PaddingX(24).Gap(26).AlignItems(ui.Center).Children(func() {
 		for _, name := range mineTabs {
 			on := name == a.mineTab
-			b := ui.ButtonBase(c.Key("mine:" + name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(name)
+			b := ui.ButtonBase(c.Key("mine:" + name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(name).Cursor(ui.CursorPointer)
 			b.Children(func() {
 				color, weight := pal.muted, 500
 				switch {
@@ -622,7 +623,7 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 						label = "已关注"
 					}
 					fb := ui.ButtonBase(c.Key("profile-follow:" + u.ID)).Height(32).PaddingX(16).Gap(5).Radius(8).
-						AlignItems(ui.Center).FocusRing(false).Label(onOff(followed, "取消关注", "关注"))
+						AlignItems(ui.Center).FocusRing(false).Label(onOff(followed, "取消关注", "关注")).Cursor(ui.CursorPointer)
 					if followed {
 						text := label
 						if fb.Hovered() && !busy {
@@ -668,7 +669,7 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 			}
 			if u.Signature != "" {
 				// On one line: a signature's blank lines would leave the second empty but for its ellipsis.
-				ui.Text(c, strings.Join(strings.Fields(u.Signature), " ")).FontSize(12.5).TextColor(pal.faint).MaxLines(2)
+				a.linkText(c, "sig", strings.Join(strings.Fields(u.Signature), " "), 12.5, pal.faint, 2, false)
 			}
 		})
 	})
@@ -736,7 +737,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 func (a *app) tabsRow(c *ui.Context) {
 	ui.ScrollHorizontal(c.Key("tabs")).Height(40+barGutter).Padding(0, 24, barGutter, 24).Gap(22).AlignItems(ui.Center).Children(func() {
 		for _, t := range dy.Tabs {
-			b := ui.ButtonBase(c.Key(t.Name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(t.Name)
+			b := ui.ButtonBase(c.Key(t.Name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(t.Name).Cursor(ui.CursorPointer)
 			on := t.ID == a.tab
 			b.Children(func() {
 				color := pal.muted
@@ -916,7 +917,7 @@ func spanWidth(n int, colW float32) float32 { return float32(n)*colW + 16*float3
 // in two lines, and its author and day.
 func (a *app) card(c *ui.Context, p *page, i int, s *slot) ui.Element {
 	v := s.v
-	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(v.Desc)
+	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(v.Desc).Cursor(ui.CursorPointer)
 	b.Children(func() {
 		cover := ui.Box(c).AspectRatio(p.covers.ratio()).Radius(10).Clip().Background(pal.well)
 		cover.Children(func() {
@@ -969,7 +970,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 	if v.WideCover != "" && width/height > 4.0/3 {
 		cover = v.WideCover
 	}
-	b := ui.ButtonBase(c).Grow(width).Basis(0).MinWidth(0).Height(height).Radius(12).Clip().Background(ui.RGB(0, 0, 0)).FocusRing(false).Label(v.Desc)
+	b := ui.ButtonBase(c).Grow(width).Basis(0).MinWidth(0).Height(height).Radius(12).Clip().Background(ui.RGB(0, 0, 0)).FocusRing(false).Label(v.Desc).Cursor(ui.CursorPointer)
 	if nativePlayer(s.vp) {
 		b.Background(ui.Color{})
 	}
@@ -1308,7 +1309,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, alpha float32, active boo
 	col.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := "@" + s.v.Author
-			b := ui.ButtonBase(c.Key("author")).FocusRing(false).Label(name)
+			b := ui.ButtonBase(c.Key("author")).FocusRing(false).Label(name).Cursor(ui.CursorPointer)
 			if b.Hovered() {
 				hovered = true
 			}
@@ -1331,7 +1332,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, alpha float32, active boo
 		if a.isTikTok() && s.descShowTrans && s.descTrans != "" {
 			descText = s.descTrans
 		}
-		ui.Text(c, descText).FontSize(14).TextColor(ui.RGBA(255, 255, 255, 0.88)).MaxLines(2).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.4))
+		a.linkText(c, "cap", descText, 14, ui.RGBA(255, 255, 255, 0.88), 2, true)
 		if a.isTikTok() && strings.TrimSpace(s.v.Desc) != "" && !tiktok.IsMostlyChinese(s.v.Desc) {
 			label := "查看翻译"
 			switch {
@@ -1340,7 +1341,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, alpha float32, active boo
 			case s.descShowTrans && s.descTrans != "":
 				label = "查看原文"
 			}
-			tb := ui.ButtonBase(c.Key("translate-desc")).AlignSelf(ui.Start).FocusRing(false).Label(label).Disabled(s.descTranslating)
+			tb := ui.ButtonBase(c.Key("translate-desc")).AlignSelf(ui.Start).FocusRing(false).Label(label).Disabled(s.descTranslating).Cursor(ui.CursorPointer)
 			if tb.Hovered() {
 				hovered = true
 			}
@@ -1363,7 +1364,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, alpha float32, active boo
 			if m.Updated > 0 {
 				text += fmt.Sprintf("，更新至第%d集", m.Updated)
 			}
-			b := ui.ButtonBase(c.Key("mix")).AlignSelf(ui.Start).Height(30).PaddingX(12).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label("合集："+m.Name).Margin(4, 0, 0, 0)
+			b := ui.ButtonBase(c.Key("mix")).AlignSelf(ui.Start).Height(30).PaddingX(12).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label("合集："+m.Name).Margin(4, 0, 0, 0).Cursor(ui.CursorPointer)
 			bg := ui.RGBA(255, 255, 255, 0.14)
 			if b.Hovered() {
 				hovered = true
@@ -1950,6 +1951,9 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 	}
 	if !live { // what this video plays in, as 1080P with 4K chosen where it has none
 		shown = videoQuality(s.v, cur).Name
+		if (cur == "" || cur == "智能") && s.streamQ != "" {
+			shown = s.streamQ // what the automatic pick settled on
+		}
 		if shown == "" {
 			shown = "智能"
 		}
@@ -1960,9 +1964,11 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 		a.qualityOpen = !a.qualityOpen
 	}
 	barMenu(c, "quality-menu", b, &a.qualityOpen, 96, func() {
-		names := []string{"智能"}
-		for _, q := range s.v.Qualities {
-			names = append(names, q.Name)
+		names := append([]string{"智能"}, autoQualitySteps(s.v)...)
+		if len(names) == 1 {
+			for _, q := range s.v.Qualities {
+				names = append(names, q.Name)
+			}
 		}
 		for _, n := range names {
 			if choice(c, n, n == shown).Clicked() {
@@ -2066,7 +2072,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		canFollow := s.v.AuthorID != "" && s.v.AuthorID != a.me.ID
 		ui.Box(c.Key("author-wrap")).Size(avatarSize, avatarSize+onOff(canFollow, float32(10), float32(0))).Margin(0, 0, 2, 0).Children(func() {
 			ab := ui.ButtonBase(c.Key("avatar")).Absolute().Top(0).Left(0).FocusRing(false).Label("作者主页").
-				Radius(999).Border(2, white)
+				Radius(999).Border(2, white).Cursor(ui.CursorPointer)
 			ab.Children(func() { a.avatar(c, vid, s.v.Avatar, s.v.Author, avatarSize) })
 			if ab.Clicked() {
 				a.openAuthor(p, s.v.Author, s.v.AuthorID)
@@ -2100,23 +2106,37 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 		}
 		// action is a button of the rail: its icon in a circle, and its count
 		// under it, which a press on takes too, as Douyin's.
-		action := func(key string, ic *ui.SVG, label, text string, color ui.Color) ui.Element {
-			b := ui.ButtonBase(c.Key(key)).Column().Gap(2).AlignItems(ui.Center).Label(label).TextColor(color).FocusRing(false)
+		// actionWith is action, its icon drawn by draw rather than as a press
+		// alone, for the like, which jumps when it is taken.
+		actionWith := func(key string, ic *ui.SVG, label, text string, color ui.Color, draw func(ui.Element)) ui.Element {
+			b := ui.ButtonBase(c.Key(key)).Column().Gap(2).AlignItems(ui.Center).Label(label).TextColor(color).
+				FocusRing(false).Cursor(ui.CursorPointer)
 			bg := ui.Transparent
 			if b.Hovered() {
 				bg = ui.RGBA(128, 128, 128, 0.2)
 			}
 			bg = b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})
 			return b.Children(func() {
-				ui.Box(c).Size(icon+16, icon+16).Center().Radius(999).Background(bg).Children(func() { pressedIcon(c, b, ic, icon) })
+				ui.Box(c).Size(icon+16, icon+16).Center().Radius(999).Background(bg).Children(func() {
+					if draw != nil {
+						draw(b)
+						return
+					}
+					pressedIcon(c, b, ic, icon)
+				})
 				if text != "" {
 					under(text)
 				}
 			})
 		}
+		action := func(key string, ic *ui.SVG, label, text string, color ui.Color) ui.Element {
+			return actionWith(key, ic, label, text, color, nil)
+		}
 		shares := count(s.v.Shares)
 		if s.v.Live == nil { // a room has no counts, nor comments the client reads
-			if b := action("like", iconHeartFill, onOff(s.v.Liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(s.v.Liked, vid.accent, white)); s.liking {
+			liked := s.v.Liked
+			if b := actionWith("like", iconHeartFill, onOff(liked, "取消点赞", "点赞"), count(s.v.Likes), onOff(liked, vid.accent, white),
+				func(b ui.Element) { heartPop(c, b, icon, onOff(liked, vid.accent, white), !liked) }); s.liking {
 				b.Opacity(0.55)
 			} else if b.Clicked() {
 				a.like(s)
@@ -2361,7 +2381,33 @@ func sideW(winW float32) float32 {
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	winW, _ := c.Size()
 	panelW := sideW(winW)
-	ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
+	// The panel slides out from the right edge as it opens rather than
+	// appearing: held off its place by its width at first, it comes in over
+	// a quarter of a second, its right edge leading (2026-12-02).
+	wrap := ui.Row(c.Key("comments-clip")).Width(panelW).Clip().Shrink(0).AlignItems(ui.Stretch)
+	t := float32(1)
+	if sh.enter {
+		if started := ui.Local(wrap, "in-started", func() bool { return false }); !*started {
+			wrap.Jump("in", 0)
+			*started = true
+		}
+		t = wrap.AnimateTo("in", 1, ui.Animation{
+			Duration: 260 * time.Millisecond,
+			Ease:     func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) },
+		})
+		if t >= 0.999 {
+			sh.enter = false
+		}
+	}
+	wrap.Children(func() {
+		a.commentPanelBody(c, sh, panelW).Translate((1-t)*panelW, 0)
+	})
+}
+
+// commentPanelBody is the comment panel itself, of the width the panel is
+// given, which the clip above it reveals.
+func (a *app) commentPanelBody(c *ui.Context, sh *sheet, panelW float32) ui.Element {
+	return ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
 		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
 			tab := func(label string, on bool) bool {
 				b := ui.ButtonBase(c.Key(label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label)
@@ -2378,12 +2424,20 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 				})
 				return b.Clicked()
 			}
-			if tab("评论 "+count(sh.total), !sh.related) {
-				sh.related = false
+			if tab("评论 "+count(sh.total), !sh.related && !sh.mixTab) {
+				sh.related, sh.mixTab = false, false
+				if len(sh.items) == 0 && sh.next != nil {
+					a.moreComments(sh)
+				}
+			}
+			if sh.mixPage != nil {
+				if tab("合集", sh.mixTab) {
+					sh.mixTab, sh.related = true, false
+				}
 			}
 			if !a.isTikTok() {
 				if tab("相关推荐", sh.related) {
-					sh.related = true
+					sh.related, sh.mixTab = true, false
 					sh.draft.emojiOpen = false
 					if len(sh.rel) == 0 {
 						a.moreRelated()
@@ -2395,6 +2449,13 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 				a.sheet = nil
 			}
 		})
+		if sh.mixTab && sh.mixPage != nil {
+			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+				listFoot(c)
+				a.mixList(c, sh, panelW)
+			})
+			return
+		}
 		if sh.related {
 			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 				listFoot(c)
@@ -2746,6 +2807,52 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 	})
 }
 
+// mixList is the 合集 tab: the series' episodes beside the video, each titled
+// with its number, the one playing marked; a click plays it in place.
+func (a *app) mixList(c *ui.Context, sh *sheet, panelW float32) {
+	q := sh.mixPage
+	ui.Scroll(c.Key("mix-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
+		if len(q.list) == 0 {
+			text := "载入中…"
+			if q.msg != "" {
+				text = q.msg
+			}
+			ui.Row(c).Padding(16, 0).Justify(ui.Center).Children(func() {
+				ui.Text(c, text).FontSize(12).TextColor(pal.faint)
+			})
+			return
+		}
+		for i, sl := range q.list {
+			v := sl.v
+			title := fmt.Sprintf("第%d集 · %s", i+1, v.Desc)
+			b := sideRow(c, fmt.Sprintf("mix:%d:%s", i, v.ID), title, true,
+				a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, i == q.idx, func() {
+					ui.Text(c, "@"+v.Author+" · ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
+				})
+			if b.Hovered() {
+				a.img.get(v.Poster)
+			}
+			if b.Clicked() {
+				a.playMix(q, i)
+			}
+		}
+		ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
+			switch {
+			case q.fetching:
+				ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
+			case q.msg != "":
+				ui.Text(c, q.msg).FontSize(12).TextColor(pal.faint)
+			case q.done:
+				ui.Text(c, "没有更多了").FontSize(12).TextColor(pal.faint)
+			default:
+				if ui.Button(c.Key("mix-more"), "载入更多").Clicked() {
+					a.more(q)
+				}
+			}
+		})
+	})
+}
+
 // relatedList is the 相关推荐 tab: the videos Douyin relates to the one
 // playing, in rows as B 站's (sideRow) in a panel panelW wide, each of which
 // plays it.
@@ -2786,7 +2893,7 @@ func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
 func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, length string, panelW float32, active bool, sub func()) ui.Element {
 	thumbW := float32(int(min(max((panelW-36)*0.46, 132), 184)))
 	btn := ui.ButtonBase(c.Key(key)).Row().FillWidth().Padding(8, 10).Gap(12).Radius(8).
-		AlignItems(ui.Start).Justify(ui.Start).FocusRing(false).Label(title)
+		AlignItems(ui.Start).Justify(ui.Start).FocusRing(false).Label(title).Cursor(ui.CursorPointer)
 	switch {
 	case active:
 		btn.Background(pal.accent.Alpha(0.10))
@@ -2819,6 +2926,59 @@ func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, 
 		})
 	})
 	return btn
+}
+
+// inlineRef finds the @mentions and #topics in a caption or signature, so a
+// click on one opens its author or search.
+var inlineRef = regexp.MustCompile(`[@#][^\s@#，。！？、：；,.;:!?()（）\[\]【】<>《》"“”']+`)
+
+// linkText draws text with its @mentions and #topics clickable, in place, as
+// Douyin does in a video's caption and an author's signature.
+func (a *app) linkText(c *ui.Context, key, text string, size float32, color ui.Color, maxLines int, shadow bool) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	spans := func(t string) []ui.Span {
+		return []ui.Span{{Text: t, Size: size, Color: color}}
+	}
+	style := func(e ui.Element) ui.Element {
+		e.FontSize(size).LineHeight(1.55).TextColor(color).MaxLines(maxLines)
+		if shadow {
+			e.TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.45))
+		}
+		return e
+	}
+	idx := inlineRef.FindAllStringIndex(text, -1)
+	if len(idx) == 0 {
+		style(ui.Text(c, text))
+		return
+	}
+	root := style(ui.RichText(c, spans(text[:idx[0][0]])...))
+	root.Children(func() {
+		last := 0
+		for _, m := range idx {
+			if last < m[0] {
+				style(ui.RichText(c, spans(text[last:m[0]])...))
+			}
+			tok := text[m[0]:m[1]]
+			link := ui.Link(c.Key(fmt.Sprintf("%s:%d", key, m[0])), tok, "").
+				FontSize(size).TextColor(ui.Hex("#f9cc66")).Cursor(ui.CursorPointer)
+			if shadow {
+				link.TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.45))
+			}
+			if link.Clicked() {
+				if strings.HasPrefix(tok, "#") {
+					a.search(tok)
+				} else {
+					a.openMentionName(tok)
+				}
+			}
+			last = m[1]
+		}
+		if last < len(text) {
+			style(ui.RichText(c, spans(text[last:])...))
+		}
+	})
 }
 
 // byline is a card's author and when the video came out; a live room has
@@ -3013,13 +3173,60 @@ func (a *app) chatView(c *ui.Context, ch *dy.Chat) {
 // circle marks under the pointer and which gives a little as it is
 // pressed: MySpotify's.
 func iconButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(size+16, size+16).Center().Radius(999).Label(label).TextColor(color).FocusRing(false)
+	b := ui.ButtonBase(c).Size(size+16, size+16).Center().Radius(999).Label(label).TextColor(color).
+		FocusRing(false).Cursor(ui.CursorPointer)
+	spin := ui.Local(b, "refresh-spin", func() int { return 0 })
 	bg := ui.Transparent
 	if b.Hovered() {
 		bg = ui.RGBA(128, 128, 128, 0.2)
 	}
 	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	return b.Children(func() { pressedIcon(c, b, icon, size) })
+	return b.Children(func() {
+		pose := ui.Pose{}
+		if b.Pressed() {
+			pose.Scale = 0.88
+		}
+		if icon == iconRefresh {
+			if b.Clicks() > 0 {
+				*spin = *spin + 1
+			}
+			pose.Rotate = float32(*spin) * 360
+		}
+		ui.Icon(c, icon).Size(size, size).AnimatePose(pose, ui.Animation{Duration: 620 * time.Millisecond})
+	})
+}
+
+// heartPop is the like heart of the button b: taken, it springs out past its
+// size and settles back, a ring widening and fading round it, as Douyin's
+// does. like is whether the press takes the like rather than takes it back,
+// which pops nothing.
+func heartPop(c *ui.Context, b ui.Element, size float32, color ui.Color, like bool) {
+	if like && b.Clicks() > 0 {
+		b.Jump("heart-pop", 0)
+	}
+	q := 1 - b.AnimateTo("heart-pop", 1, ui.Snappy) // 0 at rest, 1 as it is taken, under it as it settles
+	if q > 0.002 {
+		r := (size + 16) * (1 + 1.1*q)
+		ui.Box(c).Absolute().Left(((size+16)-r)/2).Top(((size+16)-r)/2).Size(r, r).Radius(999).
+			Border(1.5, color.Alpha(0.55*q)).PassThrough()
+	}
+	scale := float32(1 + 0.45*q)
+	if b.Pressed() {
+		scale *= 0.88
+	}
+	ui.Icon(c, iconHeartFill).Size(size, size).TextColor(color).Scale(scale, scale).Center()
+}
+
+// refreshIcon draws the refresh glyph inside the button b, turning one whole
+// circle every time b is clicked, so that every refresh control in the app
+// answers a press the same way.
+func refreshIcon(c *ui.Context, b ui.Element, size float32, color ui.Color) ui.Element {
+	spin := ui.Local(b, "refresh-spin", func() int { return 0 })
+	if b.Clicks() > 0 {
+		*spin = *spin + 1
+	}
+	return ui.Icon(c, iconRefresh).Size(size, size).TextColor(color).
+		AnimatePose(ui.Pose{Rotate: float32(*spin) * 360}, ui.Animation{Duration: 620 * time.Millisecond})
 }
 
 // pressedIcon is icon in b, shrinking while b is pressed. The icon shrinks,

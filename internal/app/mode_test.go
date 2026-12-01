@@ -133,7 +133,7 @@ func TestModeSwitchLazyHGAndDouyinRelease(t *testing.T) {
 	if !a.brandMenuOpen || !tt.HasText("免费短剧 · 漫剧 · 榜单") {
 		t.Fatalf("brand popover did not open: open=%v texts=%q", a.brandMenuOpen, tt.Texts())
 	}
-	if err := tt.Click("切换到 MyHongguo"); err != nil {
+	if err := tt.Click("切换到 Pickle · 红果"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -264,7 +264,7 @@ func TestHongguoShellViewAndAccentIsolation(t *testing.T) {
 	tt := newTester(a)
 	tt.Frame()
 
-	for _, want := range []string{"MyHongguo", "双星", "真人剧", "漫剧", "追剧"} {
+	for _, want := range []string{"Pickle · 红果", "双星", "真人剧", "漫剧", "追剧"} {
 		if !tt.HasText(want) {
 			t.Fatalf("Hongguo view missing %q: %q", want, tt.Texts())
 		}

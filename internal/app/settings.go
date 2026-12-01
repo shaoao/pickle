@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"douyin/internal/dy"
 	"github.com/egoist/mygo"
@@ -272,11 +273,25 @@ func (a *app) settingsDialog(c *ui.Context) {
 		a.reconfigureHG()
 	}
 	a.hgSignerURLFocused, a.hgSignerTokenFocused = urlFocused, tokFocused
+	if a.settingsOpen && !a.settingsWasOpen {
+		a.settingsIn = true
+	}
 	_, winH := c.Size()
 	ui.DialogBase(c.Key("settings"), &a.settingsOpen, func(back, panel ui.Element) {
-		back.Background(ui.RGBA(0, 0, 0, 0.45))
+		// The dialog fades and lifts into place: nothing at all on the frame
+		// it opens, at its size a fifth of a second later.
+		t := panel.AnimateTo("settings-in", 1, ui.Animation{
+			Duration: 220 * time.Millisecond,
+			Ease:     func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) },
+		})
+		if a.settingsIn {
+			panel.Jump("settings-in", 0)
+			t, a.settingsIn = 0, false
+		}
+		back.Background(ui.RGBA(0, 0, 0, 0.45*t))
 		panel.Width(720).Height(min(520, winH-48)).Radius(14).Clip().Background(pal.popover).
-			Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).Label("设置")
+			Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).Label("设置").
+			Opacity(t).Translate(0, (1-t)*12).Scale(0.98+0.02*t, 0.98+0.02*t)
 		// Window theme leaves Background transparent for the native video hole;
 		// restore an opaque background inside the dialog so ui.Select popups do
 		// not render transparent over the rows behind them.
@@ -294,15 +309,26 @@ func (a *app) settingsDialog(c *ui.Context) {
 						}
 						on := p == a.settingsPage
 						b := ui.ButtonBase(c.Key("settings-nav-" + name)).Role(ui.RoleTab).AccessSelected(on).Label(name).
-							Height(36).PaddingX(12).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
+							Height(36).PaddingX(12).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).
+							Cursor(ui.CursorPointer)
+						bg := ui.Transparent
 						switch {
 						case on:
-							b.Background(pal.press)
+							bg = pal.press
 						case b.Hovered() || b.FocusVisible():
-							b.Background(pal.hover)
+							bg = pal.hover
 						}
+						slide := ui.Animation{Duration: 180 * time.Millisecond}
+						b.Background(b.AnimateColor("nav-bg", bg, slide))
+						// The chosen page's label steps out a little, the bar
+						// beside it growing in from nothing.
+						labelX := b.AnimateTo("nav-x", onOff(on, float32(6), 0), slide)
+						barH := b.AnimateTo("nav-bar", onOff(on, float32(16), 0), slide)
 						b.Children(func() {
-							ui.Text(c, name).FontSize(14).FontWeight(onOff(on, 600, 400)).TextColor(onOff(on, pal.strong, pal.muted))
+							ui.Box(c).Width(2).Height(barH).Radius(1).Background(pal.accent)
+							ui.Text(c, name).FontSize(14).FontWeight(onOff(on, 600, 400)).
+								TextColor(b.AnimateColor("nav-fg", onOff(on, pal.strong, pal.muted), slide)).
+								Translate(labelX, 0)
 						})
 						if b.Clicked() {
 							a.settingsPage = p
@@ -317,7 +343,16 @@ func (a *app) settingsDialog(c *ui.Context) {
 							a.settingsOpen = false
 						}
 					})
-					ui.Scroll(c.Key(fmt.Sprint("settings-page", a.settingsPage))).Grow(1).Padding(0, barGutter, 24, 0).Children(func() {
+					page := ui.Scroll(c.Key(fmt.Sprint("settings-page", a.settingsPage))).Grow(1).Padding(0, barGutter, 24, 0)
+					pt := page.AnimateTo("page-in", 1, ui.Animation{
+						Duration: 200 * time.Millisecond,
+						Ease:     func(x float32) float32 { return 1 - (1-x)*(1-x) },
+					})
+					if a.settingsSeen != a.settingsPage {
+						a.settingsSeen, pt = a.settingsPage, 0
+						page.Jump("page-in", 0)
+					}
+					page.Translate(0, (1-pt)*10).Opacity(pt).Children(func() {
 						a.settingsBody(c)
 					})
 				})
@@ -340,7 +375,7 @@ func (a *app) settingsBody(c *ui.Context) {
 		if title != "" {
 			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(18, 4, 8, 4)
 		}
-		ui.Column(c).Radius(12).Background(pal.hover).Children(func() {
+		ui.Column(c).Radius(14).Background(pal.hover).Border(1, pal.hairline).Clip().Children(func() {
 			rows = 0
 			body()
 		})
@@ -350,7 +385,10 @@ func (a *app) settingsBody(c *ui.Context) {
 			ui.Box(c).Height(1).Background(pal.hairline)
 		}
 		rows++
-		ui.Row(c).Gap(16).AlignItems(ui.Center).MinHeight(52).Padding(10, 16, 10, 16).Children(func() {
+		r := ui.Row(c).Gap(16).AlignItems(ui.Center).MinHeight(52).Padding(10, 16, 10, 16)
+		r.Background(r.AnimateColor("row-bg", onOff(r.Hovered(), pal.press, ui.Transparent),
+			ui.Animation{Duration: 140 * time.Millisecond}))
+		r.Children(func() {
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Text(c, label).FontSize(14).TextColor(pal.text)
 				if note != "" {

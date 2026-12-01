@@ -442,10 +442,10 @@ func (a *app) biliHomeView(c *ui.Context, b *biliApp) {
 		// Right: Bilibili's signature stacked 换一换 button
 		refreshLabel := onOff(l.loading && len(l.items) == 0, "刷新中", "换一换")
 		rb := ui.ButtonBase(c.Key("bili-home-refresh")).Column().Width(56).Height(64).Gap(5).Radius(8).
-			Center().FocusRing(false).Label("换一换").Shrink(0)
+			Center().FocusRing(false).Cursor(ui.CursorPointer).Label("换一换").Shrink(0)
 		rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 		rb.Children(func() {
-			ui.Icon(c, iconRefresh).Size(16, 16).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
+			refreshIcon(c, rb, 16, onOff(rb.Hovered(), pal.accent, pal.text))
 			ui.Text(c, refreshLabel).FontSize(11.5).FontWeight(500).TextColor(onOff(rb.Hovered(), pal.accent, pal.text)).SingleLine()
 		})
 		if rb.Clicked() {
@@ -467,10 +467,10 @@ func (a *app) biliPopularView(c *ui.Context, b *biliApp) {
 		ui.Text(c, "综合热门").FontSize(17).FontWeight(700).TextColor(pal.strong)
 		ui.Text(c, "当前全站热度飙升视频").FontSize(12.5).TextColor(pal.faint).Grow(1).SingleLine()
 		rb := ui.ButtonBase(c.Key("bili-popular-refresh")).Height(30).PaddingX(12).Gap(5).Radius(6).
-			AlignItems(ui.Center).FocusRing(false).Label("刷新热门")
+			AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).Label("刷新热门")
 		rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 		rb.Children(func() {
-			ui.Icon(c, iconRefresh).Size(13, 13).TextColor(pal.text)
+			refreshIcon(c, rb, 13, pal.text)
 			ui.Text(c, "刷新").FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
 		})
 		if rb.Clicked() {

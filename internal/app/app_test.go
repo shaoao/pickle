@@ -41,6 +41,16 @@ func withRoots(a *app) *app {
 // newTester shows a's window at its usual size.
 func newTester(a *app) *ui.Tester { return ui.NewTester(a.view, 1100, 760) }
 
+// settleIn runs the clock on until the panels that slide in as they open,
+// the comments beside the video, have come to rest: their place is not
+// final while they come.
+func settleIn(tt *ui.Tester) {
+	for range 4 {
+		tt.Advance(120 * time.Millisecond)
+		tt.Frame()
+	}
+}
+
 // ready gives s a player, as once its video has loaded.
 func ready(t *testing.T, s *slot) {
 	vp, err := ui.NewVideoPlayer(still{})
@@ -285,7 +295,7 @@ func TestComments(t *testing.T) {
 	open := func() {
 		a.sheet = &sheet{total: 2, done: true, items: []dy.Comment{{Author: "甲", Text: "第一条", Replies: 3}, {Author: "乙", Text: "第二条"}}}
 		tt.Frame()
-		if !tt.HasText("第一条") || !tt.HasText("评论 2") || !tt.HasText("展开 3 条回复") || tt.HasText("展开 0 条回复") {
+			if !tt.HasText("第一条") || !tt.HasText("评论 2") || !tt.HasText("展开 3 条回复") || tt.HasText("展开 0 条回复") {
 			t.Fatalf("panel shows %q", tt.Texts())
 		}
 	}
@@ -2290,8 +2300,10 @@ func TestVideoSourceFallbackFor4K(t *testing.T) {
 	if got := videoQuality(v1080, "4K").URL; got != "https://x/1080" {
 		t.Fatalf("1080P video with 4K pref fell back to %s, want 1080P", got)
 	}
-	if got := videoQuality(v4k, "智能").URL; got != "https://x/540" {
-		t.Fatalf("智能 pref = %s", got)
+	// 智能 takes the sharpest the video has, the rest of the ladder waiting
+	// for a stream that will not play.
+	if got := videoQuality(v4k, "智能").URL; got != "https://x/4k" {
+		t.Fatalf("智能 pref = %s, want the sharpest", got)
 	}
 
 	// The bar shows what each video plays in, and the next 4K one is 4K again.
