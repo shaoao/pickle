@@ -357,16 +357,16 @@ func TestStepFollowsCommentsDrawer(t *testing.T) {
 		t.Fatalf("step to v1: idx=%d reused=%v prevReleased=%v", p.idx, a.sheet == prefetched, p.list[0].comments == nil)
 	}
 
-	a.sheet.related = true
+	a.sheet.setTab(tabRelated)
 	a.lastNav = time.Time{}
 	a.step(1)
-	if p.idx != 2 || a.sheet == nil || a.sheet.v.ID != "v2" || !a.sheet.related || p.list[1].comments != nil {
+	if p.idx != 2 || a.sheet == nil || a.sheet.v.ID != "v2" || a.sheet.tab != tabRelated || p.list[1].comments != nil {
 		t.Fatalf("step to v2 with related tab: idx=%d sheet=%+v prevReleased=%v", p.idx, a.sheet, p.list[1].comments == nil)
 	}
 
 	a.lastNav = time.Time{}
 	a.step(-1)
-	if p.idx != 1 || a.sheet == nil || a.sheet.v.ID != "v1" || !a.sheet.related || p.list[2].comments != nil {
+	if p.idx != 1 || a.sheet == nil || a.sheet.v.ID != "v1" || a.sheet.tab != tabRelated || p.list[2].comments != nil {
 		t.Fatalf("step back to v1: idx=%d sheet=%+v prevReleased=%v", p.idx, a.sheet, p.list[2].comments == nil)
 	}
 
@@ -1194,25 +1194,42 @@ func TestUnlike(t *testing.T) {
 	}
 }
 
-// A search shows the rooms on air Douyin found for it at the head of its
-// results, where Douyin puts them, once, and never under a video already
-// playing (2026-12-02).
-func TestSearchLiveRoomsComeFirst(t *testing.T) {
-	p := stub("搜索：猫", 2)
+// A search puts one room on air at the head of its results: the one most
+// people are watching among those that name what was asked for, which is
+// the big streamer on the subject. A search no room matches stays videos,
+// and nothing moves under a video already playing (2026-12-02).
+func TestSearchLiveOneRoomThatMatches(t *testing.T) {
+	room := func(id, author, title, viewers string) dy.Video {
+		return dy.Video{ID: id, Author: author, Desc: title, Live: &dy.Live{RoomID: id, Viewers: viewers}}
+	}
+	p := stub("搜索：林树三角洲行动", 2)
 	p.list[0].v.ID, p.list[1].v.ID = "v1", "v2"
 	a := withRoots(&app{pages: []*page{p}})
-	live := dy.Video{ID: "live:9", Author: "主播丙", Live: &dy.Live{RoomID: "9"}}
-	a.prependLive(p, []dy.Video{live, {ID: "v1"}}) // v1 is already there
-	if len(p.list) != 3 || p.list[0].v.ID != "live:9" || p.list[1].v.ID != "v1" || p.list[2].v.ID != "v2" {
-		t.Fatalf("after putting the rooms first: %d videos, %q", len(p.list), p.list[0].v.ID)
+	rooms := []dy.Video{
+		room("live:a", "小猫", "睡觉的猫", "10万+"),    // not the subject, however many watch
+		room("live:b", "林树", "逐敌破犬大兵!", "53"),   // the subject's streamer
+		room("live:c", "别人", "林树三角洲行动 解说", "2"), // the subject, but a small room
 	}
-	a.prependLive(p, []dy.Video{live}) // again: nothing doubled
+	a.prependLive(p, "林树三角洲行动", rooms)
+	if len(p.list) != 3 || p.list[0].v.ID != "live:b" || p.list[1].v.ID != "v1" {
+		t.Fatalf("the rooms first: %d videos, first %q", len(p.list), p.list[0].v.ID)
+	}
+	a.prependLive(p, "林树三角洲行动", rooms) // again: not twice
 	if len(p.list) != 3 {
 		t.Fatalf("the same room put in twice: %d", len(p.list))
 	}
+
+	// a search no room is about: a page of videos, as most searches are
+	q := stub("搜索：猫咪睡觉", 2)
+	q.list[0].v.ID, q.list[1].v.ID = "v3", "v4"
+	a.prependLive(q, "猫咪睡觉", rooms)
+	if len(q.list) != 2 || q.list[0].v.ID != "v3" {
+		t.Fatalf("a room no one asked for was put in: %q", q.list[0].v.ID)
+	}
+
 	p.playing = true
-	a.prependLive(p, []dy.Video{{ID: "live:10"}})
-	if len(p.list) != 3 || p.list[0].v.ID != "live:9" {
+	a.prependLive(p, "林树", []dy.Video{room("live:d", "林树", "林树直播", "9999")})
+	if len(p.list) != 3 || p.list[0].v.ID != "live:b" {
 		t.Fatal("the list moved under a video already playing")
 	}
 }
@@ -2591,5 +2608,174 @@ func TestBackFromMine(t *testing.T) {
 	settleIn(tt)
 	if a.cur() != feed {
 		t.Fatalf("返回 went to %q", a.cur().title)
+	}
+}
+
+// A right click on the video opens the menu of what the player can do, at
+// the pointer, and Escape puts it away again; a press outside it does too,
+// and never reaches the video under it (2026-12-02).
+func TestVideoMenu(t *testing.T) {
+	p := stub("推荐", 2)
+	p.list[0].v.ID, p.list[1].v.ID = "v1", "v2"
+	ready(t, p.list[0])
+	a := withRoots(&app{pages: []*page{p}})
+	a.me = dy.User{ID: "me", Name: "我"}
+	a.signedIn = true
+	tt := newTester(a)
+	tt.Frame()
+	settleIn(tt)
+	tt.RightClickAt(400, 300)
+	for range 8 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if !a.menuOpen {
+		t.Fatal("右键没有打开菜单")
+	}
+	for _, label := range []string{"清屏 (J)", "评论 (X)", "赞 (Z)", "进入作者主页 (F)", "推荐给朋友 (P)", "分享 (V)", "不感兴趣 (R)", "下载视频"} {
+		if !tt.HasText(label) {
+			t.Fatalf("菜单里没有 %q：%q", label, tt.Texts())
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.menuOpen {
+		t.Fatal("Escape 没关掉菜单")
+	}
+	for range 10 { // it fades out before it lets the pointer through
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+
+	// a press outside puts it away, and does not reach the video
+	playing := a.paused
+	tt.RightClickAt(400, 300)
+	for range 8 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if !a.menuOpen {
+		t.Fatal("菜单第二次没打开")
+	}
+	tt.ClickAt(300, 200)
+	for range 8 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.menuOpen {
+		t.Fatal("点空白没关掉菜单")
+	}
+	if a.paused != playing {
+		t.Fatal("关菜单的那一下同时按了视频")
+	}
+
+	// 推荐给朋友 opens the card of the accounts followed over the video, and
+	// takes the menu with it; Escape puts the card away
+	tt.RightClickAt(400, 300)
+	for range 8 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if err := tt.Click("推荐给朋友 (P)"); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if !a.friendsOpen || a.menuOpen {
+		t.Fatalf("推荐给朋友: card %v, menu %v", a.friendsOpen, a.menuOpen)
+	}
+	if !tt.HasText("推荐给朋友") || !tt.HasText("还没有关注的人") {
+		t.Fatalf("卡片里没有名单：%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.friendsOpen {
+		t.Fatal("Escape 没关掉卡片")
+	}
+
+	// 不感兴趣 from the menu takes the video away, as the key does
+	for range 10 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	tt.RightClickAt(400, 300)
+	for range 8 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if err := tt.Click("不感兴趣 (R)"); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		tt.Frame()
+	}
+	if len(p.list) != 1 || p.list[0].v.ID != "v2" || !a.disliked["v1"] {
+		t.Fatalf("菜单里的不感兴趣没生效：%d 条", len(p.list))
+	}
+}
+
+// 不感兴趣 takes the video off the page at once, plays what came after it,
+// and keeps it out of every page loaded from then on: Douyin's web API has
+// no such call, so the list is the app's own (2026-12-02).
+func TestNotInterested(t *testing.T) {
+	p := stub("推荐", 2)
+	p.list[0].v.ID, p.list[1].v.ID = "v1", "v2"
+	ready(t, p.list[0])
+	ready(t, p.list[1])
+	a := withRoots(&app{pages: []*page{p}})
+	tt := newTester(a)
+	tt.Frame()
+	settleIn(tt)
+	tt.Key(0, ui.KeyR)
+	for range 6 {
+		tt.Frame()
+	}
+	if len(p.list) != 1 || p.list[0].v.ID != "v2" {
+		t.Fatalf("不感兴趣之后还有 %d 条，当前 %q", len(p.list), p.list[0].v.ID)
+	}
+	if !a.disliked["v1"] {
+		t.Fatal("没记住这条不感兴趣")
+	}
+	if p.idx != 0 {
+		t.Fatalf("没有落到下一条：idx %d", p.idx)
+	}
+	// it is in the settings, so the next launch keeps it out too
+	if ids := a.current().Disliked; len(ids) != 1 || ids[0] != "v1" {
+		t.Fatalf("设置里没有记住：%q", ids)
+	}
+}
+
+// TA的作品 shows the author's numbers and a grid of what they posted, each
+// cell a press away from playing it in a page of their works (2026-12-02).
+func TestWorksTab(t *testing.T) {
+	p := stub("推荐", 1)
+	ready(t, p.list[0])
+	p.list[0].v.AuthorID, p.list[0].v.Author = "auth1", "油条^"
+	a := withRoots(&app{pages: []*page{p}})
+	a.me = dy.User{ID: "me"}
+	a.signedIn = true
+	a.sheet = &sheet{done: true, total: 12, v: p.list[0].v, items: []dy.Comment{{Author: "甲", Text: "好"}}}
+	a.sheet.works = []dy.Video{{ID: "w1", Author: "油条^", Desc: "第一", Likes: 1197}, {ID: "w2", Author: "油条^", Desc: "第二", Likes: 95000}}
+	a.sheet.worksDone = true
+	a.sheet.worksUser = &dy.User{Name: "油条^", Followers: 407000, Liked: 26457000}
+	a.sheet.setTab(tabWorks)
+	tt := newTester(a)
+	tt.Frame()
+	settleIn(tt)
+	for _, want := range []string{"TA的作品", "@油条^", "40.7万粉丝 · 2645.7万获赞", "1197", "9.5万"} {
+		if !tt.HasText(want) {
+			t.Fatalf("TA的作品里没有 %q：%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("第二"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	if q := a.cur(); len(q.list) != 2 || q.list[q.idx].v.ID != "w2" {
+		t.Fatalf("点了作品没播它：%q，%d 条", q.title, len(q.list))
 	}
 }

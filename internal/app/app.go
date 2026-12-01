@@ -395,8 +395,21 @@ type app struct {
 	awake        func()
 	awakeDisplay bool
 
-	listen   bool    // 听抖音: the cover in the picture's place, the sound on
-	moreOpen bool    // the rail's 更多 menu
+	listen   bool // 听抖音: the cover in the picture's place, the sound on
+	moreOpen bool // the rail's 更多 menu
+
+	// The video's right-click menu (menu.go): open, and where the pointer
+	// asked for it in the stage. friendsOpen is the card 推荐给朋友 opens
+	// over the stage, since the share popover needs an anchor there.
+	menuOpen    bool
+	menuX       float32
+	menuY       float32
+	friendsOpen bool
+
+	// disliked are the videos marked 不感兴趣, by ID, kept in the settings:
+	// pages drop them as they load, so a feed that offers one again shows
+	// it no more (2026-12-02).
+	disliked map[string]bool
 	upd      updates // checking for new versions and installing them (update.go)
 
 	// sendWatched tells Douyin a video was watched; a test puts its own (watched.go).
@@ -602,6 +615,45 @@ func (a *app) like(s *slot) {
 // keeping its file in Downloads.
 func (a *app) collect(s *slot) {
 	a.write(s, &s.saving, &s.v.Saved, &s.v.Collects, a.setSaved, "收藏")
+}
+
+// notInterested marks s's video 不感兴趣. Douyin's web API has no such call
+// (2026-12-02, tried), so the app keeps the list itself: the video leaves
+// the page it is on at once, what came after it plays, and every page
+// loaded from then on skips it.
+func (a *app) notInterested(s *slot) {
+	if s == nil || s.v.ID == "" {
+		return
+	}
+	if a.disliked == nil {
+		a.disliked = map[string]bool{}
+	}
+	a.disliked[s.v.ID] = true
+	p := a.cur()
+	at := -1
+	for i, x := range p.list {
+		if x == s {
+			at = i
+			break
+		}
+	}
+	if at < 0 { // a video of another page, or gone already
+		a.toast = "已不感兴趣，不会再推这条"
+		return
+	}
+	a.release(s)
+	p.list = append(p.list[:at], p.list[at+1:]...)
+	if p.plays() {
+		if p.idx > at {
+			p.idx--
+		}
+		p.idx = min(max(p.idx, 0), max(len(p.list)-1, 0))
+	} else if p.idx > at {
+		p.idx--
+	}
+	a.fill()
+	a.more(p)
+	a.toast = "已不感兴趣，不会再推这条"
 }
 
 // followStatus returns the latest known follow status (0, 1, or 2) for secUID.
@@ -1236,8 +1288,6 @@ type sheet struct {
 	liking  map[string]bool    // the comments, by ID, whose like is on its way
 	draft   commentDraft       // the comment being composed at the bottom of the panel
 
-	related bool // the 相关推荐 tab shown rather than the comments
-	mixTab  bool // the 合集 tab shown, beside the comments
 	mixPage *page
 	exit    bool // closing: it slides back out before it is let go (ui.go)
 
@@ -1257,6 +1307,16 @@ type sheet struct {
 	relBusy bool
 	relDone bool
 	relMsg  string
+
+	// TA的作品: the author of v and what they have posted, loaded once the
+	// tab shows. The page is kept so that coming back costs nothing.
+	works     []dy.Video
+	worksNext dy.Pager[dy.Video]
+	worksBusy bool
+	worksDone bool
+	worksMsg  string
+	worksUser *dy.User // the author's profile: 粉丝 and 获赞 for the header
+	worksAsk  bool     // the profile has been asked for
 }
 
 // thread is a comment's replies, shown under it while open, loaded a page
@@ -1272,13 +1332,14 @@ type thread struct {
 	verified   bool // Douyin's verification passed for it once: not asked again
 }
 
-// sheetTab is which of the panel's tabs shows: the comments, the series or
-// the related videos.
+// sheetTab is which of the panel's tabs shows: the comments, the series,
+// the author's works or the related videos.
 type sheetTab int8
 
 const (
 	tabComments sheetTab = iota
 	tabMix
+	tabWorks
 	tabRelated
 )
 
@@ -1292,7 +1353,6 @@ func (sh *sheet) show(t sheetTab) {
 // straight into one.
 func (sh *sheet) setTab(t sheetTab) {
 	sh.tab, sh.pending = t, t
-	sh.related, sh.mixTab = t == tabRelated, t == tabMix
 }
 
 // comments opens s's comments beside it; the video goes on playing. Their
@@ -1330,19 +1390,22 @@ func (a *app) comments(s *slot) {
 	}
 }
 
-func (a *app) followSheet(s *slot, related bool) {
+func (a *app) followSheet(s *slot, tab sheetTab) {
 	if s == nil || s.v.Live != nil {
 		a.sheet = nil
 		return
 	}
 	a.comments(s)
-	if related {
-		a.sheet.setTab(tabRelated)
-	} else {
-		a.sheet.setTab(tabComments)
-	}
-	if related && len(a.sheet.rel) == 0 && a.c != nil {
-		a.moreRelated()
+	a.sheet.setTab(tab)
+	switch tab {
+	case tabRelated:
+		if len(a.sheet.rel) == 0 && a.c != nil {
+			a.moreRelated()
+		}
+	case tabWorks:
+		if len(a.sheet.works) == 0 {
+			a.loadWorks(a.sheet)
+		}
 	}
 }
 
@@ -1456,6 +1519,73 @@ func (a *app) playRelated(i int) {
 	sh := a.sheet
 	p := &page{title: "相关推荐", next: sh.relNext, done: sh.relDone || sh.relNext == nil}
 	for _, v := range sh.rel {
+		p.list = append(p.list, &slot{v: v})
+	}
+	p.idx = i
+	a.open(p)
+}
+
+// loadWorks asks for the author of the sheet's video: their profile for the
+// header's counts, and the first page of what they posted for the grid.
+// Both are asked once; 更多 pages the grid on.
+func (a *app) loadWorks(sh *sheet) {
+	if sh == nil || sh.worksBusy || sh.worksDone {
+		return
+	}
+	if a.c == nil || sh.v.AuthorID == "" {
+		sh.worksDone, sh.worksMsg = true, "没有这位作者的信息"
+		return
+	}
+	if sh.worksNext == nil {
+		sh.worksNext = a.c.Posts(sh.v.AuthorID)
+	}
+	uid := sh.v.AuthorID
+	if !sh.worksAsk {
+		sh.worksAsk = true
+		go func() {
+			if u, err := a.c.Profile(uid); err == nil {
+				a.post(func() { sh.worksUser = &u })
+			}
+		}()
+	}
+	sh.worksBusy = true
+	next := sh.worksNext
+	go func() {
+		vs, err := next()
+		a.post(func() {
+			sh.worksBusy = false
+			if err != nil {
+				sh.worksMsg = err.Error()
+				return
+			}
+			sh.worksMsg = ""
+			have := make(map[string]bool, len(sh.works))
+			for _, v := range sh.works {
+				have[v.ID] = true
+			}
+			added := 0
+			for _, v := range vs {
+				if v.ID != "" && have[v.ID] {
+					continue
+				}
+				have[v.ID] = true
+				sh.works = append(sh.works, v)
+				added++
+			}
+			sh.worksDone = added == 0
+		})
+	}()
+}
+
+// playWork plays the author's video i, in a page of their works, which go
+// on with more of them as it nears their end.
+func (a *app) playWork(sh *sheet, i int) {
+	if sh == nil || i < 0 || i >= len(sh.works) {
+		return
+	}
+	p := &page{title: "@" + sh.works[i].Author + " 的作品", authorID: sh.v.AuthorID,
+		next: sh.worksNext, done: sh.worksDone || sh.worksNext == nil}
+	for _, v := range sh.works {
 		p.list = append(p.list, &slot{v: v})
 	}
 	p.idx = i
@@ -1582,6 +1712,10 @@ func (a *app) moreComments(sh *sheet) {
 // escape leaves a chat for the inbox, closes what is open beside the page,
 // or else the page on top.
 func (a *app) escape() {
+	if a.menuOpen || a.friendsOpen { // the video's menu and what it opened
+		a.closeVideoMenu()
+		return
+	}
 	if a.hubUI.open {
 		a.hubUI.open = false
 		return
@@ -1939,6 +2073,9 @@ func (a *app) more(p *page) {
 			added := 0
 			for _, v := range vs {
 				if a.skipsLive(p) && v.Live != nil {
+					continue
+				}
+				if v.ID != "" && a.disliked[v.ID] { // 不感兴趣: never offered again
 					continue
 				}
 				if v.ID != "" && existing[v.ID] {
@@ -2863,9 +3000,12 @@ func (a *app) step(d int) {
 		return
 	}
 	a.lastNav = now
-	keepSheet, relatedTab := a.sheet != nil, a.sheet != nil && a.sheet.related
+	keepSheet, keepTab := a.sheet != nil, tabComments
+	if keepSheet {
+		keepTab = a.sheet.tab
+	}
 	mixPage := a.sheet != nil && a.sheet.mixPage == p
-	mixTab := mixPage && a.sheet.mixTab
+	mixTab := mixPage && a.sheet.tab == tabMix
 	if p.idx < len(p.list) { // past the end, 载入中… shows: nothing slides away
 		a.slides++
 		a.slide = &slide{n: a.slides, from: p.list[p.idx].v.Poster, to: p.list[i], dir: d}
@@ -2885,7 +3025,7 @@ func (a *app) step(d int) {
 			}
 		}
 	case keepSheet:
-		a.followSheet(p.list[i], relatedTab)
+		a.followSheet(p.list[i], keepTab)
 	default:
 		a.sheet = nil
 	}
@@ -2953,40 +3093,102 @@ func (a *app) search(q string) {
 				a.post(func() { p.users = us })
 			}
 		}()
-		go func() { // the rooms on air Douyin found, atop what it found as videos
+		go func() { // the room Douyin has on the subject, if any, atop what it found as videos
 			if vs, err := a.c.SearchLive(q); err == nil {
-				a.post(func() { a.prependLive(p, vs) })
+				a.post(func() { a.prependLive(p, q, vs) })
 			}
 		}()
 	}
 }
 
-// prependLive puts the rooms on air a search found at the head of its
-// results, where Douyin shows them among the videos, so that searching for
-// something being broadcast turns it up too. It waits until the page has
-// its list and nobody has started watching it, so that no index moves under
-// a video already playing.
-func (a *app) prependLive(p *page, vs []dy.Video) {
+// prependLive puts the one room the search turned up that is on the subject
+// at the head of its results, so that searching for something being
+// broadcast finds it. Only one, and only when it matches: Douyin lists the
+// rooms that share a word with any search, most of which are not what was
+// asked for, and a search for a video should stay a page of videos
+// (2026-12-02). It waits until the page has its list and nobody has started
+// watching it, so that no index moves under a video already playing.
+func (a *app) prependLive(p *page, q string, vs []dy.Video) {
 	if p == nil || len(vs) == 0 || p.playing || p.idx > 0 {
 		return
 	}
-	have := make(map[string]bool, len(p.list))
+	v, ok := pickLive(q, vs)
+	if !ok {
+		return
+	}
 	for _, s := range p.list {
-		if s.v.ID != "" {
-			have[s.v.ID] = true
+		if s.v.ID == v.ID {
+			return
 		}
 	}
-	var head []*slot
+	p.list = append([]*slot{{v: v}}, p.list...)
+}
+
+// pickLive is the room of vs worth putting over a search for q: one the
+// name of which, or of its host, carries what was asked for, and of those
+// the one most people are watching — the big streamer on the subject, not
+// whichever room Douyin happened to list first. A search that matches no
+// room gets none, which is the usual case (2026-12-02).
+func pickLive(q string, vs []dy.Video) (dy.Video, bool) {
+	var best dy.Video
+	bestN, found := 0, false
 	for _, v := range vs {
-		if v.ID == "" || have[v.ID] {
+		if v.Live == nil || !liveMatches(q, v) {
 			continue
 		}
-		have[v.ID] = true
-		head = append(head, &slot{v: v})
+		if n := liveViewers(v.Live.Viewers); !found || n > bestN {
+			best, bestN, found = v, n, true
+		}
 	}
-	if len(head) > 0 {
-		p.list = append(head, p.list...)
+	return best, found
+}
+
+// liveMatches reports whether a room names what q asks for: the whole of q,
+// one of its words, or — the way a search for 林树三角洲行动 finds 林树's
+// room — a name of at least two runes that q carries whole. A search for
+// 猫咪 does not find 林树's.
+func liveMatches(q string, v dy.Video) bool {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return false
 	}
+	name := strings.ToLower(v.Desc + " " + v.Author)
+	if strings.Contains(name, q) {
+		return true
+	}
+	for _, w := range strings.Fields(q) {
+		if len([]rune(w)) >= 2 && strings.Contains(name, w) {
+			return true
+		}
+	}
+	for _, part := range []string{v.Author, v.Desc} {
+		part = strings.ToLower(strings.TrimSpace(part))
+		if len([]rune(part)) >= 2 && strings.Contains(q, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// liveViewers reads the count Douyin writes as 41, 1.2万 or 10万+, for
+// telling one room's audience from another's.
+func liveViewers(s string) int {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "+"))
+	mult := 1.0
+	for _, u := range []struct {
+		suffix string
+		mult   float64
+	}{{"亿", 1e8}, {"万", 1e4}} {
+		if strings.HasSuffix(s, u.suffix) {
+			s, mult = strings.TrimSuffix(s, u.suffix), u.mult
+			break
+		}
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil {
+		return 0
+	}
+	return int(f * mult)
 }
 
 // suggest asks Douyin what it suggests for the search box's text once the

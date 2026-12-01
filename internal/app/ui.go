@@ -1042,6 +1042,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 		if ev.Kind != ui.InputScroll || ev.Momentum || ev.DY == 0 {
 			return false
 		}
+		if a.menuOpen || a.friendsOpen { // the wheel belongs to the menu until it goes
+			return true
+		}
 		// A trackpad swipe is a stream of scrolls, which may last past step's
 		// 400 ms: the ones closer than 200 ms are the same swipe, one step.
 		if ev.Precise {
@@ -1058,11 +1061,18 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		return true
 	})
+	// The picture's own box, read now: a handler runs after the pass, when the
+	// element it was built on has expired, so it may only use values.
+	stageBox := box.Bounds()
 	box.Children(func() {
 		picture := ui.Box(c.Key("picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
 			switch {
 			case ev.Kind == ui.InputPointerDown && ev.Button == 0:
 				return true // taking the press is what brings its release here
+			case ev.Kind == ui.InputPointerDown && ev.Button == 1: // the menu, where the pointer is
+				a.openVideoMenu(ev.X-stageBox.X, ev.Y-stageBox.Y)
+				a.redraw()
+				return true
 			case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
 				a.toggle()
 				return true
@@ -1093,6 +1103,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
 		pinned := a.paused || a.dragging || a.listen || a.pipOn ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.moreOpen || a.shareOpen ||
+			a.menuOpen || a.friendsOpen ||
 			c.Focused(a.dmBox) || overBar || overOverlay
 		wantControls, hideIn := a.stageHUD.want(s, now, px, py, over, pinned)
 		if hideIn > 0 {
@@ -1217,6 +1228,8 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		a.controls(c, s, at, bounds.W, alpha, wantControls)
 		a.boostBadge(c)
+		a.videoMenu(c, box, s)
+		a.friendsCard(c, box, s)
 	})
 }
 
@@ -2270,81 +2283,90 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 			Radius(14).Background(ui.Hex("#252632")).Border(0.5, ui.RGBA(255, 255, 255, 0.12)).Shadow(0, 10, 30, -6, ui.RGBA(0, 0, 0, 0.5)).
 			Role(ui.RoleDialog).Label("分享").
 			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.96}, Exit: &ui.Motion{Scale: 0.98}})
-		panel.Children(func() {
-			ui.Row(c).Height(38).Margin(0, 12, 8, 12).PaddingX(12).Gap(8).Radius(10).AlignItems(ui.Center).Background(vid.hover).Children(func() {
-				ui.Icon(c, iconSearch).Size(15, 15).TextColor(vid.faint)
-				ui.TextInputBase(c.Key("share-search"), &a.shareQuery).Bind(&a.shareBox).Grow(1).Placeholder("搜索").PlaceholderColor(vid.faint).TextColor(vid.text).FontSize(13.5).Label("搜索朋友")
-			})
-			ui.Text(c, "分享给朋友").FontSize(12).TextColor(vid.faint).Margin(4, 16, 6, 16)
-			ui.Scroll(c.Key("share-list")).Grow(1).Children(func() {
-				q := strings.ToLower(strings.TrimSpace(a.shareQuery))
-				shown := 0
-				for _, u := range a.follows {
-					if q != "" && !strings.Contains(strings.ToLower(u.Name), q) {
-						continue
-					}
-					shown++
-					state := a.shared[s.v.ID+"|"+u.ID]
-					ui.Row(c.Key("to:" + u.ID)).Height(56).PaddingX(16).Gap(12).AlignItems(ui.Center).Children(func() {
-						a.avatar(c, vid, u.Avatar, u.Name, 40)
-						ui.Text(c, u.Name).FontSize(14).TextColor(vid.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-						label := map[string]string{"": "分享", "sending": "发送中…", "done": "已分享"}[state]
-						b := ui.ButtonBase(c.Key("send")).Height(32).Width(72).Radius(8).Center().FocusRing(false).Label("分享给" + u.Name)
-						bg := vid.accent
-						switch {
-						case state != "":
-							bg = vid.press
-						case b.Hovered():
-							bg = ui.Hex("#ff4d6d")
-						}
-						b.Background(bg).Children(func() {
-							ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(white)
-						})
-						if state != "" {
-							b.Disabled(true)
-						} else if b.Clicked() {
-							a.shareTo(s.v, u)
-						}
-					})
+		panel.Children(func() { a.shareBody(c, s, true) })
+	})
+}
+
+// shareBody is the share panel's content: a search over the accounts the
+// user follows, each a press away from sending the video, and the ways out
+// that need no account — the link, the file, the browser. The rail's panel
+// and the card 推荐给朋友 opens over the stage share it (2026-12-02).
+func (a *app) shareBody(c *ui.Context, s *slot, footer bool) {
+	ui.Row(c).Height(38).Margin(0, 12, 8, 12).PaddingX(12).Gap(8).Radius(10).AlignItems(ui.Center).Background(vid.hover).Children(func() {
+		ui.Icon(c, iconSearch).Size(15, 15).TextColor(vid.faint)
+		ui.TextInputBase(c.Key("share-search"), &a.shareQuery).Bind(&a.shareBox).Grow(1).Placeholder("搜索").PlaceholderColor(vid.faint).TextColor(vid.text).FontSize(13.5).Label("搜索朋友")
+	})
+	ui.Text(c, "分享给朋友").FontSize(12).TextColor(vid.faint).Margin(4, 16, 6, 16)
+	ui.Scroll(c.Key("share-list")).Grow(1).Children(func() {
+		q := strings.ToLower(strings.TrimSpace(a.shareQuery))
+		shown := 0
+		for _, u := range a.follows {
+			if q != "" && !strings.Contains(strings.ToLower(u.Name), q) {
+				continue
+			}
+			shown++
+			state := a.shared[s.v.ID+"|"+u.ID]
+			ui.Row(c.Key("to:" + u.ID)).Height(56).PaddingX(16).Gap(12).AlignItems(ui.Center).Children(func() {
+				a.avatar(c, vid, u.Avatar, u.Name, 40)
+				ui.Text(c, u.Name).FontSize(14).TextColor(vid.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+				label := map[string]string{"": "分享", "sending": "发送中…", "done": "已分享"}[state]
+				b := ui.ButtonBase(c.Key("send")).Height(32).Width(72).Radius(8).Center().FocusRing(false).Label("分享给" + u.Name)
+				bg := vid.accent
+				switch {
+				case state != "":
+					bg = vid.press
+				case b.Hovered():
+					bg = ui.Hex("#ff4d6d")
 				}
-				if shown == 0 {
-					text := "没有搜索到朋友"
-					if len(a.follows) == 0 {
-						text = "还没有关注的人"
-					}
-					ui.Text(c, text).FontSize(12.5).TextColor(vid.faint).Margin(16, 16)
-				}
-			})
-			ui.Row(c).Padding(10, 12, 12, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0.5, 0, 0, 0).BorderColor(vid.hairline).Children(func() {
-				link := ui.ButtonBase(c.Key("copy")).Grow(1).Height(38).Radius(10).Gap(6).Center().FocusRing(false).Label("复制链接")
-				link.Background(onOff(link.Hovered(), vid.press, vid.hover)).Children(func() {
-					ui.Icon(c, iconLink).Size(15, 15).TextColor(vid.text)
-					ui.Text(c, "复制链接").FontSize(13.5).TextColor(vid.text)
+				b.Background(bg).Children(func() {
+					ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(white)
 				})
-				if link.Clicked() {
-					a.shareOpen = false
-					a.copyLink(s.v)
-				}
-				square := func(key string, ic *ui.SVG, label string) ui.Element {
-					b := ui.ButtonBase(c.Key(key)).Size(38, 38).Radius(10).Center().FocusRing(false).Label(label)
-					return b.Background(onOff(b.Hovered(), vid.press, vid.hover)).Children(func() {
-						ui.Icon(c, ic).Size(16, 16).TextColor(vid.text)
-					})
-				}
-				if b := square("download", iconDownload, "下载"); s.vp == nil || s.saved == "保存中…" {
-					b.Disabled(true).Opacity(0.4)
+				if state != "" {
+					b.Disabled(true)
 				} else if b.Clicked() {
-					a.shareOpen = false
-					a.save(s)
-				}
-				if square("web", iconGlobe, "在浏览器中打开").Clicked() {
-					a.shareOpen = false
-					if err := mygo.Shell.OpenExternal(videoURL(s.v)); err != nil {
-						a.toast = "打不开浏览器：" + err.Error()
-					}
+					a.shareTo(s.v, u)
 				}
 			})
+		}
+		if shown == 0 {
+			text := "没有搜索到朋友"
+			if len(a.follows) == 0 {
+				text = "还没有关注的人"
+			}
+			ui.Text(c, text).FontSize(12.5).TextColor(vid.faint).Margin(16, 16)
+		}
+	})
+	if !footer {
+		return
+	}
+	ui.Row(c).Padding(10, 12, 12, 12).Gap(8).AlignItems(ui.Center).BorderWidth(0.5, 0, 0, 0).BorderColor(vid.hairline).Children(func() {
+		link := ui.ButtonBase(c.Key("copy")).Grow(1).Height(38).Radius(10).Gap(6).Center().FocusRing(false).Label("复制链接")
+		link.Background(onOff(link.Hovered(), vid.press, vid.hover)).Children(func() {
+			ui.Icon(c, iconLink).Size(15, 15).TextColor(vid.text)
+			ui.Text(c, "复制链接").FontSize(13.5).TextColor(vid.text)
 		})
+		if link.Clicked() {
+			a.shareOpen = false
+			a.copyLink(s.v)
+		}
+		square := func(key string, ic *ui.SVG, label string) ui.Element {
+			b := ui.ButtonBase(c.Key(key)).Size(38, 38).Radius(10).Center().FocusRing(false).Label(label)
+			return b.Background(onOff(b.Hovered(), vid.press, vid.hover)).Children(func() {
+				ui.Icon(c, ic).Size(16, 16).TextColor(vid.text)
+			})
+		}
+		if b := square("download", iconDownload, "下载"); s.vp == nil || s.saved == "保存中…" {
+			b.Disabled(true).Opacity(0.4)
+		} else if b.Clicked() {
+			a.shareOpen = false
+			a.save(s)
+		}
+		if square("web", iconGlobe, "在浏览器中打开").Clicked() {
+			a.shareOpen = false
+			if err := mygo.Shell.OpenExternal(videoURL(s.v)); err != nil {
+				a.toast = "打不开浏览器：" + err.Error()
+			}
+		}
 	})
 }
 
@@ -2549,6 +2571,9 @@ func (a *app) commentTabs(c *ui.Context, sh *sheet) {
 		if sh.mixPage != nil {
 			tab(tabMix, "合集")
 		}
+		if !a.isTikTok() && sh.v.AuthorID != "" {
+			tab(tabWorks, "TA的作品")
+		}
 		if !a.isTikTok() {
 			tab(tabRelated, "相关推荐")
 		}
@@ -2573,6 +2598,11 @@ func (a *app) commentTab(sh *sheet, t sheetTab) {
 	case tabComments:
 		if len(sh.items) == 0 && sh.next != nil {
 			a.moreComments(sh)
+		}
+	case tabWorks:
+		sh.draft.emojiOpen = false
+		if len(sh.works) == 0 {
+			a.loadWorks(sh)
 		}
 	case tabRelated:
 		sh.draft.emojiOpen = false
@@ -2614,6 +2644,10 @@ func (a *app) commentPanelBody(c *ui.Context, sh *sheet, panelW float32) ui.Elem
 					listFoot(c)
 					a.relatedList(c, sh, panelW)
 				})
+				return
+			}
+			if sh.tab == tabWorks {
+				a.worksTab(c, sh, panelW)
 				return
 			}
 			sh.rows = sh.rows[:0]
@@ -3051,8 +3085,131 @@ func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
 	})
 }
 
-// sideRow is a video in a player's side panel, panelW wide, as bilibili.com
-// lists them: B 站's 选集 and 相关推荐 and 抖音's 相关推荐 alike. Its cover,
+// worksTab is TA的作品: the author of the video, their numbers, a press to
+// follow them, and a grid of what they posted, each cell a press away from
+// playing it — as Douyin's own panel has it (2026-12-02).
+func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
+	const pad, gap = 12, 4
+	ui.Scroll(c.Key("works-tab")).Grow(1).Children(func() {
+		a.worksHead(c, sh, panelW, pad)
+		cw := (panelW - 2*pad - 2*gap) / 3
+		ch := cw * 4 / 3
+		cur := sh.v.ID
+		for i := 0; i < len(sh.works); i += 3 {
+			ui.Row(c).Padding(0, pad).Gap(gap).Children(func() {
+				for j := i; j < i+3 && j < len(sh.works); j++ {
+					a.workCell(c, sh, j, cw, ch, sh.works[j].ID == cur)
+				}
+			})
+		}
+		ui.Row(c).Padding(12, pad, 12+listFade, pad).Justify(ui.Center).Children(func() {
+			switch {
+			case sh.worksBusy:
+				ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
+			case sh.worksMsg != "":
+				ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, sh.worksMsg).FontSize(12).TextColor(pal.faint)
+					if ui.Button(c.Key("works-retry"), "重试").Clicked() {
+						sh.worksMsg = ""
+						a.loadWorks(sh)
+					}
+				})
+			case !sh.worksDone && len(sh.works) > 0:
+				if ui.Button(c.Key("works-more"), "更多作品").Clicked() {
+					a.loadWorks(sh)
+				}
+			case len(sh.works) == 0:
+				ui.Text(c, "TA 还没有公开作品").FontSize(12).TextColor(pal.faint)
+			}
+		})
+	})
+}
+
+// worksHead is the author's line atop TA的作品: who they are, how many
+// follow them and how many have liked what they posted, and the press that
+// follows them — the same 关注 the rail offers, saying what it is.
+func (a *app) worksHead(c *ui.Context, sh *sheet, panelW, pad float32) {
+	u := sh.worksUser
+	ui.Row(c).Padding(12, pad, 10, pad).Gap(10).AlignItems(ui.Center).Children(func() {
+		a.avatar(c, pal, sh.v.Avatar, sh.v.Author, 40)
+		ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			ui.Text(c, "@"+sh.v.Author).FontSize(14.5).FontWeight(600).TextColor(pal.strong).SingleLine().TruncateStart()
+			stats := ""
+			switch {
+			case u != nil && u.Followers > 0:
+				stats = count(u.Followers) + "粉丝"
+				if u.Liked > 0 {
+					stats += " · " + count(u.Liked) + "获赞"
+				}
+			case sh.worksBusy:
+				stats = "载入中…"
+			}
+			if stats != "" {
+				ui.Text(c, stats).FontSize(12).TextColor(pal.faint).SingleLine()
+			}
+		})
+		if sh.v.AuthorID == "" || sh.v.AuthorID == a.me.ID {
+			return
+		}
+		status := a.followStatus(sh.v.AuthorID, sh.v.AuthorFollow)
+		followed := status > 0
+		b := ui.ButtonBase(c.Key("works-follow")).Height(30).Width(76).Radius(8).Center().FocusRing(false).
+			Label(onOff(followed, "取消关注", "关注")).Cursor(ui.CursorPointer)
+		if followed {
+			b.Background(pal.press).Children(func() {
+				ui.Text(c, "已关注").FontSize(13).FontWeight(600).TextColor(pal.muted)
+			})
+		} else {
+			bg := pal.accent
+			if b.Hovered() {
+				bg = pal.accent.Alpha(0.86)
+			}
+			b.Background(bg).Children(func() {
+				ui.Text(c, "关注").FontSize(13).FontWeight(600).TextColor(white)
+			})
+		}
+		if a.followBusy[sh.v.AuthorID] {
+			b.Opacity(0.55)
+		} else if b.Clicked() {
+			a.toggleFollow(sh.v.AuthorID, sh.v.AuthorUID, sh.v.Author, sh.v.AuthorFollow)
+		}
+	})
+}
+
+// workCell is one video of the author's: its cover, how many have liked it,
+// and a mark on the one playing now.
+func (a *app) workCell(c *ui.Context, sh *sheet, i int, w, h float32, playing bool) {
+	v := sh.works[i]
+	b := ui.ButtonBase(c.Key("work:" + v.ID)).Width(w).Height(h).Radius(6).Clip().FocusRing(false).
+		Cursor(ui.CursorPointer).Label(v.Desc)
+	b.Background(pal.press)
+	b.Children(func() {
+		if bmp := a.img.getSized(v.Cover, thumbEdge); bmp != nil {
+			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+		} else if b.Hovered() {
+			a.img.get(v.Cover)
+		}
+		// the shade that keeps the count readable over any cover
+		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(34).Background(ui.RGBA(0, 0, 0, 0.28))
+		ui.Row(c).Absolute().Left(6).Bottom(5).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, iconHeartFill).Size(11, 11).TextColor(ui.RGBA(255, 255, 255, 0.92))
+			ui.Text(c, count(v.Likes)).FontSize(11.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.92)).SingleLine()
+		})
+		if playing {
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(0, 0, 0, 0.42)).
+				Center().Children(func() {
+				ui.Text(c, "播放中").FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+			})
+		} else if b.Hovered() {
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(0, 0, 0, 0.18))
+		}
+	})
+	if b.Clicked() {
+		a.playWork(sh, i)
+	}
+}
+
+// sideRow is a video in a player's side panel, panelW wide, as bilibili.com// lists them: B 站's 选集 and 相关推荐 and 抖音's 相关推荐 alike. Its cover,
 // where it has one, with length on it, near half the row; the title in two
 // lines beside it, and sub under that; the one playing tinted.
 func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, length string, panelW float32, active bool, sub func()) ui.Element {
@@ -3553,4 +3710,6 @@ var (
 	iconFitVideo    = strokeIcon(`<path d="M3 4v16M21 4v16"/><path d="M7 12h4m-2-2 2 2-2 2"/><path d="M17 12h-4m2-2-2 2 2 2"/>`)
 	iconPin         = strokeIcon(pinHeadPath + `<path d="M12 17v5"/>`)
 	iconPinFilled   = fillIcon(pinHeadPath + `<rect x="11.1" y="16.5" width="1.8" height="5.5" rx="0.9"/>`)
+	iconScreen      = strokeIcon(`<rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M9 20.5h6"/><path d="M12 17v3.5"/>`)
+	iconHide        = strokeIcon(`<path d="M3 3l18 18"/><path d="M10.6 6.3A9.7 9.7 0 0 1 12 6.2c5 0 9 4 9 5.8 0 .9-.9 2.2-2.3 3.3"/><path d="M6.3 8A12.6 12.6 0 0 0 3 12c0 1.8 4 5.8 9 5.8 1.3 0 2.5-.2 3.6-.6"/><path d="M9.9 10a3 3 0 0 0 4.2 4.2"/>`)
 )
