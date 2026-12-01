@@ -1095,6 +1095,55 @@ func (c *Client) Suggest(keyword string) ([]string, error) {
 	return out, nil
 }
 
+// SuggestWords returns what Douyin itself labels 「大家都在搜」 for a video:
+// the words its detail carries for the row above the comments (scene
+// comment_top_rec), in the order Douyin puts them (2026-12-02). Not every
+// video has them, and those that do not have none to show: []. The words
+// are not searched for here, they are Douyin's own reading of the video.
+func (c *Client) SuggestWords(id string) ([]string, error) {
+	var r struct {
+		status
+		Detail struct {
+			Suggest struct {
+				List []struct {
+					Hint  string `json:"hint_text"`
+					Scene string
+					Words []struct{ Word string }
+				} `json:"suggest_words"`
+			} `json:"suggest_words"`
+		} `json:"aweme_detail"`
+	}
+	if err := c.getJSON("/aweme/v1/web/aweme/detail/", "aweme_id="+url.QueryEscape(id), &r); err != nil {
+		return nil, err
+	}
+	groups := r.Detail.Suggest.List
+	// The comments' own group first, then 相关搜索's: whichever Douyin sent.
+	pick := -1
+	for i, g := range groups {
+		if g.Scene == "comment_top_rec" {
+			pick = i
+			break
+		}
+	}
+	if pick < 0 && len(groups) > 0 {
+		pick = 0
+	}
+	if pick < 0 {
+		return nil, nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range groups[pick].Words {
+		w.Word = strings.TrimSpace(w.Word)
+		if w.Word == "" || seen[w.Word] {
+			continue
+		}
+		seen[w.Word] = true
+		out = append(out, w.Word)
+	}
+	return out, nil
+}
+
 // Profile reads the account with the given sec_uid: its counts, 抖音号 and region.
 func (c *Client) Profile(secUID string) (User, error) {
 	var r struct {
@@ -1120,6 +1169,8 @@ type profile struct {
 	Following    int  `json:"following_count"`
 	Followers    int  `json:"follower_count"`
 	Liked        int  `json:"total_favorited"`
+	Works        int  `json:"aweme_count"`
+	Saves        int  `json:"favoriting_count"`
 	UID          string
 	UniqueID     string `json:"unique_id"`
 	ShortID      string `json:"short_id"`
@@ -1134,6 +1185,7 @@ func (p profile) user() User {
 	}
 	return User{ID: p.SecUID, Name: p.Nickname, Signature: p.Signature, Avatar: p.Avatar.first(),
 		Following: p.Following, Followers: p.Followers, Liked: p.Liked, UID: p.UID,
+		Works: p.Works, Saves: p.Saves,
 		Handle: handle, Place: strings.TrimPrefix(p.Place, "IP属地："), FollowStatus: p.FollowStatus}
 }
 
@@ -1170,6 +1222,7 @@ type User struct {
 	Avatar              string // the picture's address
 
 	Following, Followers, Liked int    // the counts of a profile, which Self and Profile fill in
+	Works, Saves                int    // its videos and its 收藏, which the same fill in
 	UID                         string // the numeric ID, which Self and Profile fill in
 	Handle, Place               string // 抖音号 and IP属地, which Profile fills in
 	FollowStatus                int    // 0: not following, 1: following, 2: mutual
@@ -1179,26 +1232,15 @@ type User struct {
 func (c *Client) Self() (User, error) {
 	var r struct {
 		status
-		User struct {
-			SecUID    string `json:"sec_uid"`
-			Nickname  string
-			Signature string
-			Avatar    addr `json:"avatar_thumb"`
-			Following int  `json:"following_count"`
-			Followers int  `json:"follower_count"`
-			Liked     int  `json:"total_favorited"`
-			UID       string
-		}
+		User profile
 	}
 	if err := c.getJSON("/aweme/v1/web/user/profile/self/", "", &r); err != nil {
 		return User{}, err
 	}
-	u := r.User
-	if u.SecUID == "" {
+	if r.User.SecUID == "" {
 		return User{}, ErrNeedLogin
 	}
-	return User{ID: u.SecUID, Name: u.Nickname, Signature: u.Signature, Avatar: u.Avatar.first(),
-		Following: u.Following, Followers: u.Followers, Liked: u.Liked, UID: u.UID}, nil
+	return r.User.user(), nil
 }
 
 // Following pages through the accounts secUID follows.

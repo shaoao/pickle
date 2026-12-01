@@ -561,7 +561,11 @@ func (a *app) topRight(c *ui.Context) {
 					a.avatar(c, pal, a.me.Avatar, a.me.Name, 24)
 				})
 				if b.Clicked() && mine != nil {
+					a.closeAccountCard()
 					a.showMine(a.mineTab)
+				}
+				if !a.isTikTok() && (a.signedIn || a.me.Name != "") {
+					a.accountCard(c, b)
 				}
 			case a.c != nil || a.isTikTok():
 				b := ui.ButtonBase(c.Key("login")).Height(32).PaddingX(12).Gap(6).Radius(16).
@@ -673,6 +677,190 @@ func (a *app) topRight(c *ui.Context) {
 			}
 		})
 	})
+}
+
+// accountCardW is the card's width, and accountCardPad its own padding: the
+// covers inside it are sized from the two, so that three of them close the
+// row exactly (2026-12-02).
+const (
+	accountCardW   = 296
+	accountCardPad = 12
+)
+
+// accountCard is the card that fades in under the account's picture in the
+// top bar, as Douyin's own does: who is signed in, their signature and
+// counts, what they keep, and the way out. It fades in as the pointer comes
+// over the picture and back out as it leaves the card, with a moment's
+// grace to cross the gap between the two (2026-12-02).
+func (a *app) accountCard(c *ui.Context, anchor ui.Element) {
+	// The pointer's place, read from the picture, whose box is always there.
+	// The card counts as the picture's own: the pointer crosses into it from
+	// the picture, and the gap between the two is bridged by nearby's pad.
+	hover := anchor.Hovered()
+	if bb := anchor.Bounds(); bb.W > 0 {
+		if px, py, _ := anchor.PointerPosition(); a.accountRect.W > 0 {
+			hover = hover || nearby(a.accountRect, bb.X+px, bb.Y+py, 8)
+		}
+	}
+	if !hover {
+		a.accountMute = false // left it: over the picture again opens it
+	}
+	hover = hover && !a.accountMute
+
+	// Leaving it is not closing it at once: a pointer on its way somewhere
+	// else crosses the gap first, which the fade's own delay covers, and is
+	// back before it starts. A press inside closes it straight away.
+	fade := ui.Animation{Duration: 180 * time.Millisecond, Ease: func(x float32) float32 { return x * x * (3 - 2*x) }}
+	if !hover && !a.accountMute {
+		fade.Delay = 200 * time.Millisecond
+	}
+	target := float32(0)
+	if hover {
+		target = 1
+	}
+	card := ui.Column(c.Key("account-card")).Absolute().Top(42).Right(0).Width(accountCardW).Padding(accountCardPad).Gap(9).Radius(14).
+		Clip().Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 18, 44, -10, pal.cardShadow).ZIndex(80)
+	o := card.AnimateTo("card-fade", target, fade)
+	if !hover && o <= 0.01 { // gone: no box left to cross into, no clicks taken
+		a.accountRect = ui.Rect{}
+		card.Opacity(0).HitTest(func(float32, float32, ui.Rect) bool { return false })
+		return
+	}
+	card.Opacity(o).Translate(0, (1-o)*8)
+	if r := card.Bounds(); r.W > 0 {
+		a.accountRect = r
+	}
+	card.Children(func() {
+		a.accountCardBody(c)
+	})
+}
+
+// closeAccountCard shuts the card under the picture, and keeps it shut until
+// the pointer has left the picture again: a press inside it goes where it
+// says rather than leaving the card over the page it opened.
+func (a *app) closeAccountCard() {
+	a.accountMute = true
+}
+
+// nearby reports whether x, y is within pad of r.
+func nearby(r ui.Rect, x, y, pad float32) bool {
+	return x >= r.X-pad && x < r.X+r.W+pad && y >= r.Y-pad && y < r.Y+r.H+pad
+}
+
+// accountCardBody is the card's content: the account, its 喜欢 in covers,
+// the lists it keeps, and 退出登录.
+func (a *app) accountCardBody(c *ui.Context) {
+	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+		a.avatar(c, pal, a.me.Avatar, a.me.Name, 44)
+		ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			ui.Text(c, a.me.Name).FontSize(15.5).FontWeight(700).TextColor(pal.strong).SingleLine()
+			ui.Row(c).Gap(12).AlignItems(ui.Baseline).Children(func() {
+				for _, kv := range [][2]string{{"关注", count(a.me.Following)}, {"粉丝", count(a.me.Followers)}, {"获赞", count(a.me.Liked)}} {
+					ui.Row(c).Gap(4).AlignItems(ui.Baseline).Children(func() {
+						ui.Text(c, kv[0]).FontSize(11).TextColor(pal.muted)
+						ui.Text(c, kv[1]).FontSize(12).FontWeight(700).TextColor(pal.text)
+					})
+				}
+			})
+		})
+	})
+	if sig := strings.Join(strings.Fields(a.me.Signature), " "); sig != "" {
+		ui.Text(c, sig).FontSize(11.5).TextColor(pal.faint).MaxLines(2)
+	}
+	var ids []string
+	if h := a.me.Handle; h != "" {
+		ids = append(ids, "抖音号 "+h)
+	}
+	if a.me.Place != "" {
+		ids = append(ids, "IP属地 "+a.me.Place)
+	}
+	if len(ids) > 0 {
+		ui.Text(c, strings.Join(ids, "   ")).FontSize(10.5).TextColor(pal.faint).SingleLine()
+	}
+
+	// 我的喜欢, in its first covers, as Douyin's card has it.
+	if p := a.mine["喜欢"]; p != nil {
+		a.accountLikeBlock(c, p)
+	}
+	a.accountRow(c, "收藏", "我的收藏", iconStar, count(a.me.Saves))
+	a.accountRow(c, "观看历史", "观看历史", iconHistory, "30天内")
+	a.accountRow(c, "稍后再看", "稍后再看", iconLater, "")
+	a.accountRow(c, "作品", "我的作品", iconGrid, count(a.me.Works))
+
+	ui.Box(c).Height(1).Background(pal.hairline).Margin(2, 0, 2, 0)
+	lb := ui.ButtonBase(c.Key("acc:out")).Row().Height(32).PaddingX(8).Gap(8).Radius(8).
+		AlignItems(ui.Center).FocusRing(false).Label("退出登录").Cursor(ui.CursorPointer)
+	if lb.Hovered() {
+		lb.Background(pal.hover)
+	}
+	lb.Children(func() {
+		ui.Icon(c, iconLogout).Size(15, 15).TextColor(pal.faint)
+		ui.Text(c, "退出登录").FontSize(13).TextColor(pal.muted).Grow(1)
+	})
+	if lb.Clicked() {
+		a.closeAccountCard()
+		a.logout()
+	}
+}
+
+// accountLikeBlock is 我的喜欢 in the card: its first covers, a press away
+// from the list itself.
+func (a *app) accountLikeBlock(c *ui.Context, p *page) {
+	b := ui.ButtonBase(c.Key("acc:喜欢")).Column().Gap(8).Padding(8).Radius(10).
+		AlignItems(ui.Stretch).FocusRing(false).Label("我的喜欢").Cursor(ui.CursorPointer)
+	if b.Hovered() {
+		b.Background(pal.hover)
+	}
+	b.Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, iconHeartFill).Size(15, 15).TextColor(pal.accent)
+			ui.Text(c, "我的喜欢").FontSize(13).FontWeight(600).TextColor(pal.text).Grow(1)
+			ui.Icon(c, iconNext).Size(13, 13).TextColor(pal.faint)
+		})
+		if len(p.list) == 0 {
+			return
+		}
+		ui.Row(c).Gap(6).Children(func() {
+			// Widths by hand, so that the three of them close the row
+			// exactly however the gaps are counted.
+			w := float32(accountCardW-2*accountCardPad-2*8-2*6) / 3
+			for i := 0; i < 3 && i < len(p.list); i++ {
+				v := p.list[i].v
+				cov := ui.Box(c).Width(w).AspectRatio(3.0 / 4).Radius(6).Clip().Background(pal.well)
+				cov.Children(func() {
+					if bmp := a.img.getSized(v.Cover, coverEdge); bmp != nil {
+						ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+					}
+				})
+			}
+		})
+	})
+	if b.Clicked() {
+		a.closeAccountCard()
+		a.showMine("喜欢")
+	}
+}
+
+// accountRow is one of the card's lists: its mark, its name and its count,
+// a press away from the list itself.
+func (a *app) accountRow(c *ui.Context, tab, label string, icon *ui.SVG, value string) {
+	b := ui.ButtonBase(c.Key("acc:" + tab)).Row().Height(32).PaddingX(8).Gap(9).Radius(8).
+		AlignItems(ui.Center).FocusRing(false).Label(label).Cursor(ui.CursorPointer)
+	if b.Hovered() {
+		b.Background(pal.hover)
+	}
+	b.Children(func() {
+		ui.Icon(c, icon).Size(15, 15).TextColor(pal.muted)
+		ui.Text(c, label).FontSize(13).TextColor(pal.text).Grow(1)
+		if value != "" {
+			ui.Text(c, value).FontSize(12).TextColor(pal.faint)
+		}
+		ui.Icon(c, iconNext).Size(13, 13).TextColor(pal.faint)
+	})
+	if b.Clicked() {
+		a.closeAccountCard()
+		a.showMine(tab)
+	}
 }
 
 // dockRow draws one entry of a mode's left dock, its label sliding in as the

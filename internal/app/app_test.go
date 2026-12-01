@@ -296,7 +296,7 @@ func TestComments(t *testing.T) {
 		a.sheet = &sheet{total: 2, done: true, items: []dy.Comment{{Author: "甲", Text: "第一条", Replies: 3}, {Author: "乙", Text: "第二条"}}}
 		tt.Frame()
 		settleIn(tt) // it slides in from the right edge: its place is not final yet
-			if !tt.HasText("第一条") || !tt.HasText("评论 2") || !tt.HasText("展开 3 条回复") || tt.HasText("展开 0 条回复") {
+		if !tt.HasText("第一条") || !tt.HasText("评论 2") || !tt.HasText("展开 3 条回复") || tt.HasText("展开 0 条回复") {
 			t.Fatalf("panel shows %q", tt.Texts())
 		}
 	}
@@ -926,7 +926,7 @@ func TestRelatedTab(t *testing.T) {
 	if err := tt.Click("相关推荐"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	settleIn(tt) // the tab behind the comments fades out, then the related one in
 	if !tt.HasText("相关一") || !tt.HasText("相关二") {
 		t.Fatalf("tab shows %q", tt.Texts())
 	}
@@ -2532,5 +2532,64 @@ func TestSmallWindowFillsWithVideo(t *testing.T) {
 	tt.Frame()
 	if a.theater {
 		t.Fatal("taken out of 网页全屏 by hand, the small window went straight back in")
+	}
+}
+
+// The 「大家都在搜」 row shows the words Douyin sent with the video, and no
+// row at all where it sent none: it is never filled with a guess of ours.
+func TestEveryoneRow(t *testing.T) {
+	feed := stub("推荐", 1)
+	ready(t, feed.list[0])
+	a := withRoots(&app{pages: []*page{feed}})
+	a.sheet = &sheet{done: true, total: 3, items: []dy.Comment{{Author: "甲", Text: "好"}}}
+	tt := newTester(a)
+	tt.Frame()
+	settleIn(tt)
+	if tt.HasText("大家都在搜：") {
+		t.Fatalf("the row shows without words: %q", tt.Texts())
+	}
+	a.sheet.words = []string{"纯音乐"}
+	tt.Frame()
+	if !tt.HasText("大家都在搜：") || !tt.HasText("纯音乐") {
+		t.Fatalf("the row is missing its words: %q", tt.Texts())
+	}
+	a.sheet.setTab(tabRelated)
+	tt.Frame()
+	settleIn(tt)
+	if tt.HasText("大家都在搜：") { // the row belongs to the comments alone
+		t.Fatalf("the row shows over 相关推荐: %q", tt.Texts())
+	}
+}
+
+// 我的 is a root of its own, and 返回 goes back to the page it was opened
+// over rather than nowhere.
+func TestBackFromMine(t *testing.T) {
+	feed := stub("推荐", 1)
+	ready(t, feed.list[0])
+	posts := stub("作品", 3)
+	posts.grid, posts.covers = true, portraitCovers
+	a := withRoots(&app{pages: []*page{feed}})
+	a.me = dy.User{ID: "me", Name: "甲"}
+	a.signedIn = true
+	a.mine = map[string]*page{"作品": posts, "喜欢": posts, "收藏": posts, "观看历史": posts, "稍后再看": posts}
+	a.mineTab = "作品"
+	tt := newTester(a)
+	tt.Frame()
+	if err := tt.Click("我的"); err != nil {
+		t.Fatal(err)
+	}
+	settleIn(tt)
+	if a.cur() != posts {
+		t.Fatalf("我的 did not open: %q", a.cur().title)
+	}
+	if !tt.HasText("我的") {
+		t.Fatalf("my page has no title: %q", tt.Texts())
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatal(err)
+	}
+	settleIn(tt)
+	if a.cur() != feed {
+		t.Fatalf("返回 went to %q", a.cur().title)
 	}
 }

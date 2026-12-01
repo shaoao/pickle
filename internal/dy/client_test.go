@@ -859,3 +859,33 @@ func TestCommentsFallsBackToPageOnVerifyOrEmpty(t *testing.T) {
 		t.Fatalf("comments fallback: cs=%+v err=%v scripts=%d", cs, err, len(w.scripts))
 	}
 }
+
+// A video's detail carries the words Douyin puts in 「大家都在搜」 above its
+// comments, in the group scene names comment_top_rec; they are read as they
+// come, without a search of our own, and a detail without any has none.
+func TestSuggestWords(t *testing.T) {
+	body := `{"status_code":0,"aweme_detail":{"suggest_words":{"suggest_words":[
+		{"hint_text":"相关搜索","scene":"feed_bottom_rec","words":[{"word":"别的"}]},
+		{"hint_text":"大家都在搜：","scene":"comment_top_rec","words":[{"word":"纯音乐"},{"word":" Magnolia "},{"word":"纯音乐"},{"word":""}]}
+	]}}}`
+	c := &Client{http: &http.Client{Transport: funcRT(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader([]byte(body)))}, nil
+	})}, signer: sign.New(ua)}
+	c.login.Store(&login{cookie: "sessionid=s"})
+	words, err := c.SuggestWords("v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(words, []string{"纯音乐", "Magnolia"}) {
+		t.Fatalf("words = %q", words)
+	}
+
+	empty := `{"status_code":0,"aweme_detail":{"suggest_words":{"suggest_words":[]}}}`
+	c2 := &Client{http: &http.Client{Transport: funcRT(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader([]byte(empty)))}, nil
+	})}, signer: sign.New(ua)}
+	c2.login.Store(&login{cookie: "sessionid=s"})
+	if words, err := c2.SuggestWords("v2"); err != nil || len(words) != 0 {
+		t.Fatalf("no words: %q, %v", words, err)
+	}
+}

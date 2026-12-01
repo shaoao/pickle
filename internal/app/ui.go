@@ -103,7 +103,7 @@ func (a *app) view(c *ui.Context) {
 	defer a.saveSettings()
 
 	liveInputFocused := a.isShortVideo() && a.liveChat != nil && c.Focused(a.liveChat.input)
-	commentInputFocused := a.isShortVideo() && a.sheet != nil && !a.sheet.related && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
+	commentInputFocused := a.isShortVideo() && a.sheet != nil && a.sheet.tab == tabComments && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
 	settingsInputFocused := c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox)
 	hgSearchFocused := a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox)
 	biliSearchFocused := a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox)
@@ -699,12 +699,22 @@ func (a *app) avatar(c *ui.Context, p palette, url, name string, size float32) {
 func (a *app) topBar(c *ui.Context, p *page) {
 	ui.Row(c).Height(topBarHeight).Padding(0, 8, 0, brandBarLeft()).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
 		a.topLeft(c, "top-left", func() {
-			if len(a.pages) > 1 || p.grid && p.playing {
+			// 我的 is a root of its own, so its way back is the page it was
+			// opened over, not the stack: it reads, and goes, as any other
+			// page's does (2026-12-02).
+			fromMine := a.pages[0] == p && a.isMine(p) && a.mineFrom != nil
+			if len(a.pages) > 1 || p.grid && p.playing || fromMine {
 				if iconButton(c.Key("back"), iconBack, 18, pal.muted, "返回").Clicked() {
-					a.back()
+					if fromMine && len(a.pages) == 1 {
+						a.backFromMine()
+					} else {
+						a.back()
+					}
 				}
 			}
-			if a.pages[0] != p || p.grid && p.playing {
+			if fromMine {
+				ui.Text(c, "我的").FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine()
+			} else if a.pages[0] != p || p.grid && p.playing {
 				ui.Text(c, p.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
 			} else { // a root, which the dock names: the mark, where 引力场 has it
 				a.brandSwitcher(c)
@@ -954,7 +964,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot) ui.Element {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
 			if v.Live == nil {
-				ui.Text(c, "· " + ago(v.Created, time.Now())).FontSize(12).TextColor(pal.faint).SingleLine().Margin(0, 0, 0, 6)
+				ui.Text(c, "· "+ago(v.Created, time.Now())).FontSize(12).TextColor(pal.faint).SingleLine().Margin(0, 0, 0, 6)
 			}
 			if tag.Clicked() {
 				a.openAuthor(p, v.Author, v.AuthorID)
@@ -999,7 +1009,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				tag := a.authorTag(c, v, 15, white, ui.Hex("#f9cc66"))
 				if v.Live == nil {
-					ui.Text(c, "· " + ago(v.Created, time.Now())).FontSize(15).FontWeight(700).
+					ui.Text(c, "· "+ago(v.Created, time.Now())).FontSize(15).FontWeight(700).
 						TextColor(ui.RGBA(255, 255, 255, 0.8)).Margin(0, 0, 0, 6).SingleLine()
 				}
 				if tag.Clicked() {
@@ -2468,7 +2478,7 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	}
 	// The closed clip takes no room at all: its margin eats the row's gap, so
 	// that a video without comments keeps the room they would have taken.
-	wrap.Width(panelW * t).Margin(0, 0, 0, -16*(1-t))
+	wrap.Width(panelW*t).Margin(0, 0, 0, -16*(1-t))
 	wrap.Children(func() {
 		if sh == nil {
 			ui.Box(c).Width(panelW)
@@ -2481,181 +2491,233 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	})
 }
 
-// everyoneRow is Douyin's 「大家都在搜」 above the comments: what the rest of
-// the room is searching for, from the video's own words, a press away from
-// the results.
+// everyoneRow is Douyin's 「大家都在搜」 above the comments: the words Douyin
+// itself sends for the video (dy.SuggestWords), a press away from their
+// results. Douyin sends none for some videos, and then there is no row at
+// all rather than one filled with a guess (2026-12-02).
 func (a *app) everyoneRow(c *ui.Context, sh *sheet, panelW float32) {
+	if len(sh.words) == 0 {
+		return
+	}
+	word := sh.words[0]
 	b := ui.ButtonBase(c.Key("everyone")).Width(panelW-2*cmPadX).Height(30).Margin(0, cmPadX, 8, cmPadX).PaddingX(10).Radius(7).
-		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label("大家都在搜：" + sh.search)
+		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label("大家都在搜：" + word)
 	b.Background(b.AnimateColor("bg", onOff(b.Hovered(), pal.press, pal.hover), ui.Animation{Duration: 120 * time.Millisecond}))
 	b.Children(func() {
 		ui.Text(c, "大家都在搜：").FontSize(12.5).TextColor(pal.muted).SingleLine()
-		ui.Text(c, sh.search).FontSize(12.5).TextColor(ui.Hex("#f9cc66")).SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(c, word).FontSize(12.5).TextColor(ui.Hex("#f9cc66")).SingleLine().Shrink(1).MinWidth(0)
 		ui.Icon(c, iconSearch).Size(12, 12).TextColor(pal.faint).Margin(0, 0, 0, 4)
 	})
 	if b.Clicked() {
-		a.search(sh.search)
+		a.search(word)
+	}
+}
+
+// commentTabs is the panel's tabs — the comments, the series and the
+// related videos — the one showing in bold under a bar that slides to
+// whichever is asked for, rather than each lighting its own (2026-12-02).
+func (a *app) commentTabs(c *ui.Context, sh *sheet) {
+	const padL, padB = 16, 6
+	row := ui.Row(c.Key("comments-tabs")).Padding(10, 8, padB, padL).Gap(18).AlignItems(ui.Center)
+	row.Children(func() {
+		tab := func(t sheetTab, label string) {
+			on := t == sh.tab
+			b := ui.ButtonBase(c.Key("ctab:" + label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).
+				Label(label).Cursor(ui.CursorPointer)
+			b.Children(func() {
+				color, weight := pal.muted, 500
+				switch {
+				case on:
+					color, weight = pal.strong, 700
+				case b.Hovered():
+					color = pal.text
+				}
+				ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(color)
+				ui.Box(c).Width(14).Height(2) // the bar's place, which the row draws
+			})
+			// Where this tab's bar belongs, from the box it was laid out in
+			// last frame: the tabs are always all there, so a press knows it
+			// at once and the bar starts moving on the same frame.
+			if bb, rb := b.Bounds(), row.Bounds(); bb.W > 0 && rb.W > 0 && t == sh.pending {
+				sh.tabX, sh.tabW = bb.X-rb.X+(bb.W-14)/2, bb.W
+			}
+			if b.Clicked() && !on {
+				a.commentTab(sh, t)
+			}
+		}
+		tab(tabComments, "评论 "+count(sh.total))
+		if sh.mixPage != nil {
+			tab(tabMix, "合集")
+		}
+		if !a.isTikTok() {
+			tab(tabRelated, "相关推荐")
+		}
+		ui.Box(c).Grow(1)
+		if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
+			a.closeSheet()
+		}
+		if sh.tabW <= 0 { // not laid out yet: the bar can wait a frame
+			return
+		}
+		slide := ui.Animation{Duration: 260 * time.Millisecond, Ease: func(x float32) float32 { return x * x * (3 - 2*x) }}
+		x := row.AnimateTo("ctab-x", sh.tabX, slide)
+		ui.Box(c.Key("ctab-bar")).Absolute().Bottom(padB).Left(x).Width(14).Height(2).Radius(1).Background(pal.accent)
+	})
+}
+
+// commentTab asks for t: once the tab showing has faded out, t takes the
+// panel and loads what it needs, if it has not been loaded before.
+func (a *app) commentTab(sh *sheet, t sheetTab) {
+	sh.show(t)
+	switch t {
+	case tabComments:
+		if len(sh.items) == 0 && sh.next != nil {
+			a.moreComments(sh)
+		}
+	case tabRelated:
+		sh.draft.emojiOpen = false
+		if len(sh.rel) == 0 {
+			a.moreRelated()
+		}
 	}
 }
 
 func (a *app) commentPanelBody(c *ui.Context, sh *sheet, panelW float32) ui.Element {
 	return ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
-		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
-			tab := func(label string, on bool) bool {
-				b := ui.ButtonBase(c.Key(label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label)
-				b.Children(func() {
-					color, weight := pal.muted, 500
-					if on {
-						color, weight = pal.strong, 700
-					}
-					ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(color)
-					bar := ui.Box(c).Width(14).Height(2).Radius(1)
-					if on {
-						bar.Background(pal.accent)
-					}
-				})
-				return b.Clicked()
-			}
-			if tab("评论 "+count(sh.total), !sh.related && !sh.mixTab) {
-				sh.related, sh.mixTab = false, false
-				if len(sh.items) == 0 && sh.next != nil {
-					a.moreComments(sh)
-				}
-			}
-			if sh.mixPage != nil {
-				if tab("合集", sh.mixTab) {
-					sh.mixTab, sh.related = true, false
-				}
-			}
-			if !a.isTikTok() {
-				if tab("相关推荐", sh.related) {
-					sh.related, sh.mixTab = true, false
-					sh.draft.emojiOpen = false
-					if len(sh.rel) == 0 {
-						a.moreRelated()
-					}
-				}
-			}
-			ui.Box(c).Grow(1)
-			if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
-				a.closeSheet()
-			}
-		})
-		if !sh.related && !sh.mixTab && sh.search != "" {
+		a.commentTabs(c, sh)
+		if sh.tab == tabComments {
 			a.everyoneRow(c, sh, panelW)
 		}
-		if sh.mixTab && sh.mixPage != nil {
-			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-				listFoot(c)
-				a.mixList(c, sh, panelW)
-			})
-			return
+		// The three lists dissolve into one another: the tab asked for is
+		// laid out only once the one showing has faded out, so that nothing
+		// cuts from under the pointer (2026-12-02).
+		dis := ui.Animation{Duration: 150 * time.Millisecond, Ease: func(x float32) float32 { return x * x * (3 - 2*x) }}
+		target := float32(0)
+		if sh.pending == sh.tab {
+			target = 1
 		}
-		if sh.related {
-			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-				listFoot(c)
-				a.relatedList(c, sh, panelW)
-			})
-			return
+		body := ui.Column(c.Key("comments-body")).Grow(1).MinHeight(0)
+		vis := body.AnimateTo("tab-vis", target, dis)
+		if sh.pending != sh.tab && vis <= 0.02 { // faded out: the one asked for takes over
+			sh.setTab(sh.pending)
 		}
-		sh.rows = sh.rows[:0]
-		for i, cm := range sh.items {
-			sh.rows = append(sh.rows, commentRow{kind: rowComment, ci: i})
-			if cm.Replies > 0 {
-				if th := sh.threads[cm.ID]; th != nil && th.open {
-					for j := range th.items {
-						sh.rows = append(sh.rows, commentRow{kind: rowReply, ci: i, ri: j})
-					}
-				}
-				sh.rows = append(sh.rows, commentRow{kind: rowReplyActions, ci: i})
+		body.Opacity(vis).Children(func() {
+			if sh.tab == tabMix && sh.mixPage != nil {
+				ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+					listFoot(c)
+					a.mixList(c, sh, panelW)
+				})
+				return
 			}
-		}
-		sh.rows = append(sh.rows, commentRow{kind: rowFooter})
-		sh.list.KeepOffset = true
-		if sh.list.Key == nil {
-			sh.list.Key = func(i int) any {
-				r := sh.rows[i]
-				switch r.kind {
-				case rowComment:
-					if id := sh.items[r.ci].ID; id != "" {
-						return "c:" + id
-					}
-					return r.ci
-				case rowReply:
-					cm := sh.items[r.ci]
-					th := sh.threads[cm.ID]
-					if id := th.items[r.ri].ID; id != "" {
-						return "r:" + id
-					}
-					return fmt.Sprintf("r:%d:%d", r.ci, r.ri)
-				case rowReplyActions:
-					if id := sh.items[r.ci].ID; id != "" {
-						return "a:" + id
-					}
-					return fmt.Sprintf("a:%d", r.ci)
-				default:
-					return "foot"
-				}
+			if sh.tab == tabRelated {
+				ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+					listFoot(c)
+					a.relatedList(c, sh, panelW)
+				})
+				return
 			}
-		}
-		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-			listFoot(c)
-			ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
-				r := sh.rows[i]
-				switch r.kind {
-				case rowComment:
-					cm := sh.items[r.ci]
-					padBottom := float32(14)
-					if cm.Replies > 0 {
-						padBottom = 4
-					}
-					ui.Row(c).Padding(14, cmPadX, padBottom, cmPadX).Gap(cmGap).AlignItems(ui.Start).Children(func() {
-						a.commentAvatar(c, cm, cmAvatar)
-						ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							a.commentText(c, sh, cm, cmText, false, cm.ID)
-						})
-					})
-				case rowReply:
-					cm := sh.items[r.ci]
-					th := sh.threads[cm.ID]
-					rep := th.items[r.ri]
-					ui.Row(c).Padding(8, cmPadX, 0, cmReplyIndent).Gap(10).AlignItems(ui.Start).Children(func() {
-						a.commentAvatar(c, rep, cmReplyAvatar)
-						ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							a.commentText(c, sh, rep, cmReplyText, true, cm.ID)
-						})
-					})
-				case rowReplyActions:
-					cm := sh.items[r.ci]
-					ui.Column(c).Padding(4, cmPadX, 12, cmReplyIndent).Gap(2).Children(func() {
-						a.replyThreadActions(c, sh, cm)
-					})
-				case rowFooter:
-					ui.Row(c.Key("comment-foot")).Padding(12, 16, 12+listFade, 16).Justify(ui.Center).Children(func() {
-						switch {
-						case sh.fetching:
-							ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
-						case sh.msg != "":
-							ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, sh.msg).FontSize(12).TextColor(pal.faint)
-								if !sh.done {
-									if ui.Button(c.Key("retry"), "重试").Clicked() {
-										a.moreComments(sh)
-									}
-								}
-							})
-						case !sh.done:
-							if ui.Button(c.Key("more"), "更多评论").Clicked() {
-								a.moreComments(sh)
-							}
-						case len(sh.items) == 0:
-							ui.Text(c, "还没有评论").FontSize(12).TextColor(pal.faint)
+			sh.rows = sh.rows[:0]
+			for i, cm := range sh.items {
+				sh.rows = append(sh.rows, commentRow{kind: rowComment, ci: i})
+				if cm.Replies > 0 {
+					if th := sh.threads[cm.ID]; th != nil && th.open {
+						for j := range th.items {
+							sh.rows = append(sh.rows, commentRow{kind: rowReply, ci: i, ri: j})
 						}
-					})
+					}
+					sh.rows = append(sh.rows, commentRow{kind: rowReplyActions, ci: i})
 				}
-			}).Grow(1)
+			}
+			sh.rows = append(sh.rows, commentRow{kind: rowFooter})
+			sh.list.KeepOffset = true
+			if sh.list.Key == nil {
+				sh.list.Key = func(i int) any {
+					r := sh.rows[i]
+					switch r.kind {
+					case rowComment:
+						if id := sh.items[r.ci].ID; id != "" {
+							return "c:" + id
+						}
+						return r.ci
+					case rowReply:
+						cm := sh.items[r.ci]
+						th := sh.threads[cm.ID]
+						if id := th.items[r.ri].ID; id != "" {
+							return "r:" + id
+						}
+						return fmt.Sprintf("r:%d:%d", r.ci, r.ri)
+					case rowReplyActions:
+						if id := sh.items[r.ci].ID; id != "" {
+							return "a:" + id
+						}
+						return fmt.Sprintf("a:%d", r.ci)
+					default:
+						return "foot"
+					}
+				}
+			}
+			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+				listFoot(c)
+				ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
+					r := sh.rows[i]
+					switch r.kind {
+					case rowComment:
+						cm := sh.items[r.ci]
+						padBottom := float32(14)
+						if cm.Replies > 0 {
+							padBottom = 4
+						}
+						ui.Row(c).Padding(14, cmPadX, padBottom, cmPadX).Gap(cmGap).AlignItems(ui.Start).Children(func() {
+							a.commentAvatar(c, cm, cmAvatar)
+							ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+								a.commentText(c, sh, cm, cmText, false, cm.ID)
+							})
+						})
+					case rowReply:
+						cm := sh.items[r.ci]
+						th := sh.threads[cm.ID]
+						rep := th.items[r.ri]
+						ui.Row(c).Padding(8, cmPadX, 0, cmReplyIndent).Gap(10).AlignItems(ui.Start).Children(func() {
+							a.commentAvatar(c, rep, cmReplyAvatar)
+							ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+								a.commentText(c, sh, rep, cmReplyText, true, cm.ID)
+							})
+						})
+					case rowReplyActions:
+						cm := sh.items[r.ci]
+						ui.Column(c).Padding(4, cmPadX, 12, cmReplyIndent).Gap(2).Children(func() {
+							a.replyThreadActions(c, sh, cm)
+						})
+					case rowFooter:
+						ui.Row(c.Key("comment-foot")).Padding(12, 16, 12+listFade, 16).Justify(ui.Center).Children(func() {
+							switch {
+							case sh.fetching:
+								ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
+							case sh.msg != "":
+								ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, sh.msg).FontSize(12).TextColor(pal.faint)
+									if !sh.done {
+										if ui.Button(c.Key("retry"), "重试").Clicked() {
+											a.moreComments(sh)
+										}
+									}
+								})
+							case !sh.done:
+								if ui.Button(c.Key("more"), "更多评论").Clicked() {
+									a.moreComments(sh)
+								}
+							case len(sh.items) == 0:
+								ui.Text(c, "还没有评论").FontSize(12).TextColor(pal.faint)
+							}
+						})
+					}
+				}).Grow(1)
+			})
 		})
-		a.commentComposer(c, sh)
+		// The composer stays put while the lists dissolve above it.
+		if sh.tab == tabComments {
+			a.commentComposer(c, sh)
+		}
 	})
 }
 
@@ -3117,7 +3179,6 @@ var noUnderline = ui.RGBA(0, 0, 0, 1)
 
 var starColor = ui.Hex("#ffb802")
 
-
 // onOff is yes when on, else no.
 func onOff[T any](on bool, yes, no T) T {
 	if on {
@@ -3488,6 +3549,7 @@ var (
 	iconImage       = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2-2-5 5"/>`)
 	iconPlus        = strokeIcon(`<path d="M12 5v14"/><path d="M5 12h14"/>`)
 	iconChevronDown = strokeIcon(`<path d="m6 9 6 6 6-6"/>`)
+	iconLogout      = strokeIcon(`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>`)
 	iconFitVideo    = strokeIcon(`<path d="M3 4v16M21 4v16"/><path d="M7 12h4m-2-2 2 2-2 2"/><path d="M17 12h-4m2-2-2 2 2 2"/>`)
 	iconPin         = strokeIcon(pinHeadPath + `<path d="M12 17v5"/>`)
 	iconPinFilled   = fillIcon(pinHeadPath + `<rect x="11.1" y="16.5" width="1.8" height="5.5" rx="0.9"/>`)

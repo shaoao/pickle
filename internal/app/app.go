@@ -297,6 +297,7 @@ type app struct {
 	follow, friends, live, drama *page
 	mine                         map[string]*page // 我的's tabs, by name, once the account is known
 	mineTab                      string
+	mineFrom                     *page // the page 我的 was opened over, which its way back goes to
 
 	tab      int           // 精选's tab shown, a dy.Tabs ID
 	tabPages map[int]*page // 精选's tabs opened, kept as they were scrolled
@@ -339,8 +340,10 @@ type app struct {
 	qualityOpen bool    // the bar's menus
 	speedOpen   bool
 	volumeOpen  bool
-	volumeRect  ui.Rect // where the volume slider was last frame, to cross to it
-	volumeDrag  bool    // the volume slider is being dragged, which keeps it showing
+	volumeRect  ui.Rect      // where the volume slider was last frame, to cross to it
+	volumeDrag  bool         // the volume slider is being dragged, which keeps it showing
+	accountRect ui.Rect      // where that card was last frame, to cross into it
+	accountMute bool         // a press inside it closed it: not again until the pointer leaves
 	pip         *mygo.Window // 小窗, which shows the current video over other windows
 	pipOn       bool
 	alwaysOnTop bool    // 窗口置顶: session-only, resets to false on restart
@@ -551,13 +554,25 @@ func (a *app) isMine(p *page) bool {
 }
 
 // showMine shows 我的, at its tab name, as it was left; 观看历史 shown from
-// elsewhere loads anew.
+// elsewhere loads anew. The page it was opened over is kept, so that 我的's
+// way back goes there rather than nowhere (2026-12-02).
 func (a *app) showMine(name string) {
 	if p := a.mine[name]; p != nil {
+		if cur := a.cur(); cur != nil && !a.isMine(cur) {
+			a.mineFrom = cur
+		}
 		a.mineTab = name
 		if name == "观看历史" && a.pages[0] != p {
 			a.freshHistory()
 		}
+		a.root(p)
+	}
+}
+
+// backFromMine returns from 我的 to the page it was opened over.
+func (a *app) backFromMine() {
+	if p := a.mineFrom; p != nil {
+		a.mineFrom = nil
 		a.root(p)
 	}
 }
@@ -728,47 +743,26 @@ func (a *app) write(s *slot, busy, on *bool, n *int, send func(string, bool) err
 	}()
 }
 
-// askEveryone asks Douyin what the video's own words lead people to search,
-// for the 「大家都在搜」 row atop the comments: the first thing it suggests,
-// which is the video's subject as the rest of Douyin names it.
+// askEveryone asks Douyin for the words it puts in 「大家都在搜」 above a
+// video's comments, alongside the comments themselves: Douyin sends them
+// with the video's detail (dy.SuggestWords), so the row shows what Douyin
+// itself shows. It is left out entirely where Douyin sends none, rather
+// than filled with a guess (2026-12-02).
 func (a *app) askEveryone(sh *sheet, v dy.Video) {
-	seed := searchSeed(v.Desc)
-	if seed == "" || a.c == nil {
+	if a.c == nil || v.ID == "" || a.isTikTok() {
 		return
 	}
 	go func() {
-		words, err := a.c.Suggest(seed)
+		words, err := a.c.SuggestWords(v.ID)
 		if err != nil || len(words) == 0 {
 			return
 		}
 		a.post(func() {
-			if sh.search == "" {
-				sh.search = words[0]
+			if len(sh.words) == 0 {
+				sh.words = words
 			}
 		})
 	}()
-}
-
-// searchSeed is what a video's description is searched by: its first 话题,
-// or else its opening words, cut short enough for a suggestion to build on.
-func searchSeed(desc string) string {
-	for _, f := range strings.Fields(desc) {
-		t := strings.TrimPrefix(f, "#")
-		if t == f || t == "" {
-			continue
-		}
-		if i := strings.IndexAny(t, "，。！？、：；,.;:!?"); i > 0 {
-			t = t[:i]
-		}
-		if t != "" {
-			return t
-		}
-	}
-	r := []rune(strings.TrimSpace(desc))
-	if len(r) > 12 {
-		r = r[:12]
-	}
-	return strings.TrimSpace(string(r))
 }
 
 // find is the comment or the reply of sh with the given ID, or nil.
@@ -1246,8 +1240,17 @@ type sheet struct {
 	mixTab  bool // the 合集 tab shown, beside the comments
 	mixPage *page
 	exit    bool // closing: it slides back out before it is let go (ui.go)
-	search  string // what 大家都在搜 shows, from Douyin's suggestions for the video
-	asked   bool   // its suggestions have been asked for
+
+	// tab is the one showing, pending the one asked for while it fades out
+	// and fades the other in: the two never cut from under the pointer
+	// (2026-12-02). tabX and tabW are where its mark was laid out last.
+	tab     sheetTab
+	pending sheetTab
+	tabX    float32
+	tabW    float32
+
+	words   []string // what 大家都在搜 shows, as Douyin sends it, empty when it sends none
+	asked   bool     // they have been asked for
 	v       dy.Video
 	rel     []dy.Video // the videos related to v, loaded once the tab shows
 	relNext dy.Pager[dy.Video]
@@ -1267,6 +1270,29 @@ type thread struct {
 	done       bool
 	msg        string
 	verified   bool // Douyin's verification passed for it once: not asked again
+}
+
+// sheetTab is which of the panel's tabs shows: the comments, the series or
+// the related videos.
+type sheetTab int8
+
+const (
+	tabComments sheetTab = iota
+	tabMix
+	tabRelated
+)
+
+// show asks for t: it takes the panel over once the tab showing has faded
+// out, so that the two dissolve into one another rather than cut.
+func (sh *sheet) show(t sheetTab) {
+	sh.pending = t
+}
+
+// setTab puts t in place at once, without the dissolve: for opening
+// straight into one.
+func (sh *sheet) setTab(t sheetTab) {
+	sh.tab, sh.pending = t, t
+	sh.related, sh.mixTab = t == tabRelated, t == tabMix
 }
 
 // comments opens s's comments beside it; the video goes on playing. Their
@@ -1291,7 +1317,7 @@ func (a *app) comments(s *slot) {
 		s.comments = &sheet{total: s.v.Comments, next: next, done: next == nil, v: s.v}
 	}
 	a.sheet = s.comments
-	a.sheet.exit = false // opened, or opened again over one on its way out
+	a.sheet.exit = false                                // opened, or opened again over one on its way out
 	if len(a.sheet.items) == 0 && a.sheet.next != nil { // not fetched ahead, or that failed: again
 		a.moreComments(a.sheet)
 	}
@@ -1310,7 +1336,11 @@ func (a *app) followSheet(s *slot, related bool) {
 		return
 	}
 	a.comments(s)
-	a.sheet.related = related
+	if related {
+		a.sheet.setTab(tabRelated)
+	} else {
+		a.sheet.setTab(tabComments)
+	}
 	if related && len(a.sheet.rel) == 0 && a.c != nil {
 		a.moreRelated()
 	}
@@ -1491,7 +1521,8 @@ func (a *app) mixSheet(q *page, s *slot) *sheet {
 	if sh == nil {
 		return nil
 	}
-	sh.mixPage, sh.mixTab = q, true
+	sh.mixPage = q
+	sh.setTab(tabMix) // opened onto the series, not the comments
 	return sh
 }
 
@@ -2846,7 +2877,9 @@ func (a *app) step(d int) {
 	switch {
 	case mixPage:
 		if sh := a.mixSheet(p, p.list[i]); sh != nil {
-			sh.mixTab = mixTab
+			if !mixTab {
+				sh.setTab(tabComments)
+			}
 			if !mixTab && len(sh.items) == 0 {
 				a.moreComments(sh)
 			}
