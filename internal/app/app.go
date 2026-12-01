@@ -375,7 +375,6 @@ type app struct {
 
 	// setLiked, setSaved, and setFollowed write to Douyin; a test puts its own.
 	setLiked, setSaved func(id string, on bool) error
-	setMixSaved        func(id string, on bool) error // 收藏合集
 	setFollowed        func(uid, secUID string, on bool) (int, error)
 	followState        map[string]int  // latest follow_status by sec_uid (0, 1, 2)
 	followBusy         map[string]bool // follow/unfollow request in flight by sec_uid
@@ -1246,10 +1245,8 @@ type sheet struct {
 	liking  map[string]bool    // the comments, by ID, whose like is on its way
 	draft   commentDraft       // the comment being composed at the bottom of the panel
 
-	mixPage  *page
-	mixSaved bool // 收藏, as the header shows it: the series is in the user's 收藏
-	mixBusy  bool // asking Douyin to save it, or take it out
-	exit     bool // closing: it slides back out before it is let go (ui.go)
+	mixPage *page
+	exit    bool // closing: it slides back out before it is let go (ui.go)
 
 	// tab is the one showing, pending the one asked for while it fades out
 	// and fades the other in: the two never cut from under the pointer
@@ -1676,41 +1673,6 @@ func (a *app) playEpisode(sh *sheet, i int) {
 		done: q.done || q.next == nil, playing: true, idx: i}
 	a.open(p)
 	a.showMix(p)
-}
-
-// saveMix saves the series the panel lists (收藏合集), or takes it out: the
-// button says so at once and the word from Douyin either keeps it or puts it
-// back, with what went wrong.
-func (a *app) saveMix(sh *sheet) {
-	q := sh.mixPage
-	if q == nil || q.mixID == "" || sh.mixBusy {
-		return
-	}
-	if !a.signedIn {
-		a.openActiveLogin()
-		return
-	}
-	send := a.setMixSaved
-	if send == nil && a.c != nil {
-		send = a.c.SetMixSaved
-	}
-	if send == nil {
-		return
-	}
-	want, name := !sh.mixSaved, onOff(q.mixName != "", q.mixName, "这个合集")
-	sh.mixBusy, sh.mixSaved = true, want
-	go func() {
-		err := send(q.mixID, want)
-		a.post(func() {
-			sh.mixBusy = false
-			if err != nil {
-				sh.mixSaved = !want
-				a.toast = onOff(want, "收藏", "取消收藏") + "合集没成功：" + err.Error()
-				return
-			}
-			a.toast = onOff(want, "已收藏 ", "已取消收藏 ") + name
-		})
-	}()
 }
 
 func (a *app) moreComments(sh *sheet) {
@@ -3543,7 +3505,6 @@ func Run() error {
 	a.img.cacheDir = a.coverCacheDir()
 	a.img.releasePixels = true
 	a.setLiked, a.setSaved, a.likeComment = c.SetLiked, c.SetSaved, c.SetCommentLiked
-	a.setMixSaved = c.SetMixSaved
 	a.setFollowed = c.SetFollowed
 	a.publishComment, a.uploadCommentImage = c.PublishComment, c.UploadCommentImage
 	a.replies = c.Replies

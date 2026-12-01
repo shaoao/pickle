@@ -2838,7 +2838,7 @@ func TestMixTabComesWithTheVideo(t *testing.T) {
 		t.Fatalf("合集没载入：%d 集", len(a.sheet.mixPage.list))
 	}
 	// the header shows the series' numbers, as Douyin's does
-	for _, want := range []string{"合集 · 某合集", "1575.7万次播放 · 更新至第3集", "收藏"} {
+	for _, want := range []string{"合集 · 某合集", "1575.7万次播放 · 更新至第3集"} {
 		if !tt.HasText(want) {
 			t.Fatalf("合集头里没有 %q：%q", want, tt.Texts())
 		}
@@ -2851,53 +2851,5 @@ func TestMixTabComesWithTheVideo(t *testing.T) {
 	}
 	if q := a.cur(); q.mixID != "m1" || q.idx != 1 || a.sheet == nil || a.sheet.tab != tabMix {
 		t.Fatalf("点第2集：页 %q idx %d，面板 %v", q.title, q.idx, a.sheet != nil)
-	}
-}
-
-// The 收藏 in the series' header saves it, and takes it back out: the button
-// says so at once, and Douyin's word either keeps it or puts it back.
-func TestMixSave(t *testing.T) {
-	p := stub("推荐", 1)
-	ready(t, p.list[0])
-	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8)})
-	a.me = dy.User{ID: "me"}
-	a.signedIn = true
-	q := &page{mixID: "m1", mixName: "某合集", mixUpdated: 3}
-	a.sheet = &sheet{v: p.list[0].v, done: true, total: 1, mixPage: q}
-	a.sheet.setTab(tabMix)
-	var got []string
-	a.setMixSaved = func(id string, on bool) error {
-		got = append(got, fmt.Sprintf("%s=%v", id, on))
-		return nil
-	}
-	tt := newTester(a)
-	tt.Frame()
-	if err := tt.Click("收藏合集"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case fn := <-a.posted:
-		fn()
-	case <-time.After(2 * time.Second):
-		t.Fatal("收藏没有回来")
-	}
-	if len(got) != 1 || got[0] != "m1=true" || !a.sheet.mixSaved {
-		t.Fatalf("收藏：%q saved=%v", got, a.sheet.mixSaved)
-	}
-	tt.Frame()
-	if !tt.HasText("已收藏") {
-		t.Fatalf("收藏后按钮没变：%q", tt.Texts())
-	}
-	if err := tt.Click("取消收藏合集"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case fn := <-a.posted:
-		fn()
-	case <-time.After(2 * time.Second):
-		t.Fatal("取消收藏没有回来")
-	}
-	if len(got) != 2 || got[1] != "m1=false" || a.sheet.mixSaved {
-		t.Fatalf("取消收藏：%q saved=%v", got, a.sheet.mixSaved)
 	}
 }

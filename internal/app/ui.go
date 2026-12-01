@@ -2998,9 +2998,8 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 }
 
 // mixHead is the 合集 tab's top: what the series is called, how often it has
-// been watched and how far it has come, and the press that saves it — as
-// Douyin's own 合集 has it.
-func (a *app) mixHead(c *ui.Context, sh *sheet, q *page) {
+// been watched and how far it has come.
+func (a *app) mixHead(c *ui.Context, q *page) {
 	ui.Row(c).Padding(14, 16, 10, 14).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			title := "合集"
@@ -3019,41 +3018,15 @@ func (a *app) mixHead(c *ui.Context, sh *sheet, q *page) {
 				ui.Text(c, strings.Join(parts, " · ")).FontSize(12).TextColor(pal.faint).SingleLine()
 			}
 		})
-		a.mixSave(c, sh)
 	})
 }
 
-// mixSave is the header's 收藏: the filled star and the pressed colour once
-// the series is saved, the outline and the accent until then.
-func (a *app) mixSave(c *ui.Context, sh *sheet) {
-	saved := sh.mixSaved
-	b := ui.ButtonBase(c.Key("mix-save")).Row().Height(34).PaddingX(13).Gap(6).Radius(9).Shrink(0).
-		AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).
-		Label(onOff(saved, "取消收藏合集", "收藏合集"))
-	bg, fg := pal.accent, white
-	if saved {
-		bg, fg = pal.press, pal.muted
-	} else if b.Hovered() {
-		bg = pal.accent.Alpha(0.88)
-	}
-	if sh.mixBusy {
-		b.Opacity(0.6)
-	}
-	b.Background(bg).Children(func() {
-		ui.Icon(c, onOff(saved, iconStar, iconStarLine)).Size(14, 14).TextColor(fg)
-		ui.Text(c, onOff(saved, "已收藏", "收藏")).FontSize(13).FontWeight(600).TextColor(fg).SingleLine()
-	})
-	if b.Clicked() && !sh.mixBusy {
-		a.saveMix(sh)
-	}
-}
-
-// mixList is the 合集 tab: the series' name and numbers at the top with the
-// press that saves it, then its episodes, each titled with its number, the
-// one playing marked, a press playing it.
+// mixList is the 合集 tab: the series' name and numbers at the top, then its
+// episodes, each titled with its number, the one playing marked, a press
+// playing it.
 func (a *app) mixList(c *ui.Context, sh *sheet, panelW float32) {
 	q := sh.mixPage
-	a.mixHead(c, sh, q)
+	a.mixHead(c, q)
 	ui.Scroll(c.Key("mix-list")).Grow(1).Padding(0, 8, listFade, 8).Children(func() {
 		if len(q.list) == 0 {
 			text := "载入中…"
@@ -3763,7 +3736,6 @@ var (
 	iconHeartFill   = fillIcon(heartPath)
 	iconHeart       = strokeIcon(heartPath)
 	iconStar        = fillIcon(starPath)
-	iconStarLine    = strokeIcon(starPath)
 	iconSearch      = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`)
 	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
 	iconSpark       = strokeIcon(`<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6 6 2.5 2.5"/><path d="m15.5 15.5 2.5 2.5"/><path d="m6 18 2.5-2.5"/><path d="m15.5 8.5 2.5-2.5"/>`)
