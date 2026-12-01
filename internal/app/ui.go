@@ -3012,11 +3012,7 @@ func (a *app) mixList(c *ui.Context, sh *sheet, panelW float32) {
 			title := fmt.Sprintf("第%d集 · %s", i+1, v.Desc)
 			b := sideRow(c, fmt.Sprintf("mix:%d:%s", i, v.ID), title, true,
 				a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, i == q.idx, func() {
-					tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
-					ui.Text(c, "· ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine().Margin(0, 0, 0, 6)
-					if tag.Clicked() {
-						a.openAuthor(a.cur(), v.Author, v.AuthorID)
-					}
+					a.subLine(c, v)
 				})
 			if b.Hovered() {
 				a.img.get(v.Poster)
@@ -3049,11 +3045,7 @@ func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
 	ui.Scroll(c.Key("related-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
 		for i, v := range sh.rel {
 			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, false, func() {
-				tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
-				ui.Text(c, "· ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine().Margin(0, 0, 0, 6)
-				if tag.Clicked() {
-					a.openAuthor(a.cur(), v.Author, v.AuthorID)
-				}
+				a.subLine(c, v)
 			})
 			if b.Hovered() {
 				a.img.get(v.Poster) // what the stage shows until the video does
@@ -3334,6 +3326,23 @@ func (a *app) authorTag(c *ui.Context, v dy.Video, size float32, base, hover ui.
 	return b.Children(func() {
 		ui.Text(c, "@"+v.Author).FontSize(size).SingleLine().
 			TextColor(b.AnimateColor("fg", onOff(b.Hovered(), hover, base), ui.Animation{Duration: 120 * time.Millisecond}))
+	})
+}
+
+// subLine is a side row's second line: who posted it, a press away from
+// their page, and how many have liked it — on one line, as they belong,
+// rather than the two stacking when the panel is narrow.
+func (a *app) subLine(c *ui.Context, v dy.Video) {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		tag := a.authorTag(c, v, 12, pal.faint, pal.strong)
+		tag.Shrink(1).MinWidth(0)
+		ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, iconHeart).Size(11, 11).TextColor(pal.faint)
+			ui.Text(c, count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
+		})
+		if tag.Clicked() {
+			a.openAuthor(a.cur(), v.Author, v.AuthorID)
+		}
 	})
 }
 
