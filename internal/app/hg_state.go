@@ -227,10 +227,17 @@ type hgApp struct {
 	newDays   []hg.NewReleaseDay
 	newResult *hgSeriesList
 
-	// Track (favorites & watch history)
-	trackTab    int  // 0 = 我的追剧, 1 = 最近观看
+	// Track (favorites, watch history & reservations)
+	trackTab    int  // 0 = 我的追剧, 1 = 最近观看, 2 = 我的预约
 	trackPicked bool // the user tapped a tab; until then an empty 我的追剧 yields to 最近观看
 	trackList   ui.ListState
+
+	// Reservations of series to come, and the check whether they are out.
+	res          *hg.ReservationStore
+	resChecking  bool
+	resCheckedAt time.Time
+	resErr       string
+	resList      ui.ListState
 
 	// Search & suggest (the box's text is the app's one a.query)
 	searchBox    ui.Handle
@@ -250,6 +257,9 @@ type hgApp struct {
 
 	// Active episode player controller (PR-5).
 	player *hgPlayer
+
+	// Signed-in Hongguo account and its cloud data (hg_sync.go).
+	auth hgAuth
 }
 
 func newHGApp(cfg hg.Config) *hgApp {
@@ -411,6 +421,9 @@ func (a *app) hgSelectRoot(r hgRootKind) {
 		h.root = r
 		h.stack = nil
 		a.hgEnsureRootLoaded()
+		if r == hgRootTrack {
+			a.hgRefreshCloud()
+		}
 		return
 	}
 	if len(h.stack) > 0 {
@@ -430,6 +443,7 @@ func (a *app) hgEnsureActiveLoaded() {
 	if a.hg == nil {
 		return
 	}
+	a.hgCheckAuth()
 	a.hgLoadHotSearch()
 	if top := a.hg.top(); top != nil {
 		if top.kind == hgPagePlayer {
@@ -494,6 +508,7 @@ func (a *app) hgRefreshRoot() {
 		a.hgLoadNewReleases(true)
 	case hgRootTrack:
 		h.trackList = ui.ListState{}
+		a.hgRefreshCloud()
 	}
 }
 
@@ -1098,6 +1113,7 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 		return
 	}
 	h := a.ensureHG()
+	a.hgSeenRelease(seed.ID)
 	title := seed.Title
 	if title == "" {
 		title = "剧集详情"
@@ -1118,7 +1134,7 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 			p.episodes = slices.Clone(cached.episodes)
 			p.epLoaded = true
 			if h.hist != nil {
-				if entry, ok := h.hist.Get(seed.ID); ok {
+				if entry, ok := hgMergedProgress(h, seed.ID); ok {
 					p.epGroup = hgResumeEpisodeIndex(p.episodes, entry) / hgEpisodeGroupSize
 				}
 			}
@@ -1176,7 +1192,7 @@ func (a *app) hgPrefetchDetailTargetEpisode(p *hgPage) {
 	}
 	idx := 0
 	if h.hist != nil && p.seriesID != "" {
-		if entry, ok := h.hist.Get(p.seriesID); ok {
+		if entry, ok := hgMergedProgress(h, p.seriesID); ok {
 			idx = hgResumeEpisodeIndex(p.episodes, entry)
 		}
 	}
@@ -1265,7 +1281,7 @@ func (a *app) hgFetchDetailEpisodes(p *hgPage, gen int, id string) {
 				p.series.ReleaseStatus = hg.ReleaseUpcoming
 			}
 			if h.hist != nil {
-				if entry, ok := h.hist.Get(id); ok {
+				if entry, ok := hgMergedProgress(h, id); ok {
 					idx := hgResumeEpisodeIndex(eps, entry)
 					p.epGroup = idx / hgEpisodeGroupSize
 				}
@@ -1445,21 +1461,37 @@ func hgResumeEpisodeIndex(episodes []hg.Episode, entry hg.WatchEntry) int {
 	return 0
 }
 
+// hgIsFavorited tells whether seriesID is in 追剧: on this device or on the
+// signed-in account's shelf.
+func hgIsFavorited(h *hgApp, seriesID string) bool {
+	if h == nil || seriesID == "" {
+		return false
+	}
+	if h.hist != nil && h.hist.IsFavorited(seriesID) {
+		return true
+	}
+	return h.auth.signedIn && slices.ContainsFunc(h.auth.favs, func(f hg.CloudFavorite) bool { return f.Series.ID == seriesID })
+}
+
 func (a *app) hgToggleFavorite(series hg.Series) {
+	a.hgSetFavorite(series, !hgIsFavorited(a.ensureHG(), series.ID))
+}
+
+// hgSetFavorite puts series in 追剧 or takes it out, on this device and on
+// the signed-in account.
+func (a *app) hgSetFavorite(series hg.Series, on bool) {
 	h := a.ensureHG()
 	if h.hist == nil || series.ID == "" {
 		return
 	}
-	fav, err := h.hist.ToggleFavorite(series)
-	if err != nil {
-		a.toast = "追剧操作失败：" + err.Error()
-		return
+	if h.hist.IsFavorited(series.ID) != on {
+		if _, err := h.hist.ToggleFavorite(series); err != nil {
+			a.toast = "追剧操作失败：" + err.Error()
+			return
+		}
 	}
-	if fav {
-		a.toast = "已加入追剧"
-	} else {
-		a.toast = "已取消追剧"
-	}
+	a.toast = onOff(on, "已加入追剧", "已取消追剧")
+	a.hgSyncFavorite(series, on)
 }
 
 func (a *app) hgRemoveHistory(seriesID string) {

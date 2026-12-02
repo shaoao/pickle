@@ -142,6 +142,12 @@ func (a *app) hgDock(c *ui.Context, h *hgApp, winH float32) {
 			}
 			b.Children(func() {
 				ui.Icon(c, it.icon).Size(22, 22).TextColor(color).AnimatePose(ui.Pose{Scale: iconScale}, ui.Snappy)
+				if it.root == hgRootTrack && h.res != nil {
+					if n := h.res.UnreadOnlineCount(); n > 0 {
+						ui.Box(c.Key("hg-dock-track-dot")).Absolute().Top(8).Left(27).Size(8, 8).Radius(4).
+							Background(pal.accent).Label(fmt.Sprintf("%d 部预约已上线", n))
+					}
+				}
 				if labelAlpha > 0.01 {
 					ui.Text(c, it.label).FontSize(13.5).FontWeight(onOff(on, 600, 500)).
 						TextColor(color).SingleLine().Opacity(labelAlpha).
@@ -671,34 +677,61 @@ func (a *app) hgNewView(c *ui.Context, h *hgApp) {
 }
 
 func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
-	var favs, recent []hg.WatchEntry
-	if h.hist != nil {
-		favs = h.hist.Favorites()
-		recent = h.hist.Recent()
+	favs, recent, resv := hgMergedFavorites(h), hgMergedHistory(h), hgMergedReservations(h)
+	label := func(name string, n int) string {
+		if n > 0 {
+			return fmt.Sprintf("%s (%d)", name, n)
+		}
+		return name
 	}
-	favLabel := "我的追剧"
-	if len(favs) > 0 {
-		favLabel = fmt.Sprintf("我的追剧 (%d)", len(favs))
-	}
-	recentLabel := "最近观看"
-	if len(recent) > 0 {
-		recentLabel = fmt.Sprintf("最近观看 (%d)", len(recent))
+	resLabel := label("我的预约", len(resv))
+	if h.res != nil {
+		if n := h.res.UnreadOnlineCount(); n > 0 {
+			resLabel = fmt.Sprintf("我的预约 · %d 部上线", n)
+		}
 	}
 
 	tab := h.trackTab
 	if !h.trackPicked && len(favs) == 0 && len(recent) > 0 {
 		tab = 1
 	}
-	ui.Row(c.Key("hg-track-tabs")).Height(42).PaddingX(24).Gap(24).AlignItems(ui.Center).Children(func() {
-		if a.hgUnderlineTab(c, "track-fav", favLabel, tab == 0) {
+	au := &h.auth
+	ui.Row(c.Key("hg-track-tabs")).Height(42).Padding(0, 24+barGutter, 0, 24).Gap(24).AlignItems(ui.Center).Children(func() {
+		if a.hgUnderlineTab(c, "track-fav", label("我的追剧", len(favs)), tab == 0) {
 			tab, h.trackTab, h.trackPicked = 0, 0, true
 			h.trackList = ui.ListState{}
 		}
-		if a.hgUnderlineTab(c, "track-recent", recentLabel, tab == 1) {
+		if a.hgUnderlineTab(c, "track-recent", label("最近观看", len(recent)), tab == 1) {
 			tab, h.trackTab, h.trackPicked = 1, 1, true
 			h.trackList = ui.ListState{}
 		}
+		if a.hgUnderlineTab(c, "track-res", resLabel, tab == 2) {
+			tab, h.trackTab, h.trackPicked = 2, 2, true
+		}
+		if au.api == nil || !au.signedIn {
+			return
+		}
+		ui.Spacer(c)
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			busy := au.histLoading || au.favLoading || au.resvLoading
+			if msg := hgFirstNonEmpty(au.histErr, au.favErr, au.resvErr); msg != "" && !busy {
+				ui.Text(c, "同步失败："+msg).FontSize(12).TextColor(ui.Hex("#ff9f43")).SingleLine().MaxWidth(260)
+			}
+			if busy {
+				ui.Text(c, "同步中…").FontSize(12).TextColor(pal.muted).SingleLine()
+			}
+			if ui.Button(c.Key("hg-cloud-refresh"), "刷新").Disabled(busy).Clicked() {
+				a.hgRefreshCloud()
+				if h.res != nil && len(h.res.Upcoming()) > 0 {
+					a.hgCheckReleases(false)
+				}
+			}
+		})
 	})
+	if tab == 2 {
+		a.hgReservationsView(c, h, resv)
+		return
+	}
 
 	entries := favs
 	emptyText := "还没有追剧收藏，在剧集详情页点击「追剧」即可加入"
@@ -709,7 +742,7 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 	if len(entries) == 0 {
 		ui.Column(c.Key("hg-track-empty")).Grow(1).Center().Padding(24).Gap(8).Children(func() {
 			ui.Icon(c, iconDrama).Size(36, 36).TextColor(pal.faint)
-			ui.Text(c, emptyText).FontSize(13.5).TextColor(pal.muted)
+			ui.Text(c, onOff(au.signedIn && (au.favLoading || au.histLoading), "正在同步红果账号…", emptyText)).FontSize(13.5).TextColor(pal.muted)
 		})
 		return
 	}
@@ -722,79 +755,88 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 	}
 	ui.List(c.Key(fmt.Sprintf("hg-track-list:%d", tab)), &h.trackList, len(entries), func(row int) {
 		e := entries[row]
-		ui.Box(c).Padding(5, 24+barGutter, 5, 24).Children(func() {
-			card := ui.Row(c.Key("track-item:"+e.SeriesID)).FillWidth().Padding(12, 14).Gap(14).Radius(12).
-				AlignItems(ui.Center).Background(pal.raised).Border(1, pal.hairline)
-			card.Children(func() {
-				openBtn := ui.ButtonBase(c.Key("track-open:" + e.SeriesID)).Row().Grow(1).Shrink(1).MinWidth(0).Gap(14).
-					AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(e.Title)
-				openBtn.Children(func() {
-					ui.Box(c).Size(56, 76).Radius(8).Clip().Background(pal.well).Children(func() {
-						if bmp := h.img.getSized(e.CoverURL, thumbEdge); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
-						}
-					})
-					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Text(c, hgFirstNonEmpty(e.Title, "未命名剧集")).FontSize(14.5).FontWeight(600).
-							TextColor(onOff(openBtn.Hovered(), pal.strong, pal.text)).SingleLine()
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							pill := "已追剧"
-							if e.EpisodeIndex > 0 {
-								if e.Position > 0 {
-									pill = fmt.Sprintf("看到第 %d 集 · %s", e.EpisodeIndex, clock(e.Position))
-								} else {
-									pill = fmt.Sprintf("看到第 %d 集", e.EpisodeIndex)
-								}
-							}
-							ui.Row(c).Height(22).PaddingX(8).Radius(11).AlignItems(ui.Center).Background(pal.accent.Alpha(0.12)).Children(func() {
-								ui.Text(c, pill).FontSize(11.5).FontWeight(600).TextColor(pal.accent).SingleLine()
-							})
-							if e.EpisodeCount > 0 {
-								ui.Text(c, fmt.Sprintf("共%d集", e.EpisodeCount)).FontSize(12).TextColor(pal.muted).SingleLine()
-							}
-						})
-						if when := ago(e.UpdatedAt, time.Now()); when != "" {
-							ui.Text(c, when).FontSize(11.5).TextColor(pal.faint).SingleLine()
-						}
-					})
-				})
-				if openBtn.Clicked() {
-					a.hgOpenDetail(hg.Series{
-						ID:           e.SeriesID,
-						Title:        e.Title,
-						CoverURL:     e.CoverURL,
-						EpisodeCount: e.EpisodeCount,
-					})
+		s := e.series()
+		onlyHere := au.signedIn && e.InLocal && !e.InCloud
+		meta := func() {
+			pill := onOff(tab == 0, "已追剧", "看过")
+			if e.EpisodeIndex > 0 {
+				pill = fmt.Sprintf("看到第 %d 集", e.EpisodeIndex)
+				if e.Position > 0 {
+					pill += " · " + clock(e.Position)
 				}
+			}
+			hgTag(c, pill, pal.accent)
+			if e.EpisodeCount > 0 {
+				ui.Text(c, fmt.Sprintf("共%d集", e.EpisodeCount)).FontSize(12).TextColor(pal.muted).SingleLine()
+			}
+			if onlyHere {
+				hgTag(c, "仅本机", pal.muted)
+			}
+		}
+		actions := func() {
+			if ui.Button(c.Key("track-watch:"+s.ID), onOff(e.EpisodeIndex > 0, "继续观看", "查看剧集")).Clicked() {
+				if e.EpisodeIndex > 0 {
+					a.hgOpenPlayer(s, nil, 0)
+				} else {
+					a.hgOpenDetail(s)
+				}
+			}
+			switch {
+			case tab == 0:
+				if onlyHere && ui.Button(c.Key("track-sync:"+s.ID), "同步到账号").Clicked() {
+					a.hgSyncFavorite(s, true)
+				}
+				if ui.Button(c.Key("track-unfav:"+s.ID), "取消追剧").Clicked() {
+					a.hgSetFavorite(s, false)
+				}
+			case !e.InCloud:
+				if ui.Button(c.Key("track-del:"+s.ID), "删除记录").Clicked() {
+					a.hgRemoveHistory(s.ID)
+				}
+			}
+		}
+		a.hgListCard(c, h, "track", s, s.Title, true, meta, e.UpdatedAt, actions)
+	}).Grow(1).Padding(4, 0, 12, 0)
+}
 
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ctaLabel := onOff(e.EpisodeIndex > 0, "继续观看", "查看剧集")
-					if ui.Button(c.Key("track-watch:"+e.SeriesID), ctaLabel).Clicked() {
-						s := hg.Series{
-							ID:           e.SeriesID,
-							Title:        e.Title,
-							CoverURL:     e.CoverURL,
-							EpisodeCount: e.EpisodeCount,
-						}
-						if e.EpisodeIndex > 0 {
-							a.hgOpenPlayer(s, nil, 0)
-						} else {
-							a.hgOpenDetail(s)
-						}
+// hgListCard is one row of 追剧's lists: cover, title, a line of tags, when,
+// and the row's buttons. Clicking the cover or title opens the series
+// unless openable is false.
+func (a *app) hgListCard(c *ui.Context, h *hgApp, key string, s hg.Series, title string, openable bool, meta func(), when time.Time, actions func()) {
+	ui.Box(c).Padding(5, 24+barGutter, 5, 24).Children(func() {
+		ui.Row(c.Key(key+"-item:"+s.ID)).FillWidth().Padding(12, 14).Gap(14).Radius(12).
+			AlignItems(ui.Center).Background(pal.raised).Border(1, pal.hairline).Children(func() {
+			title = hgFirstNonEmpty(title, "未命名剧集")
+			openBtn := ui.ButtonBase(c.Key(key + "-open:" + s.ID)).Row().Grow(1).Shrink(1).MinWidth(0).Gap(14).
+				AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(title).Disabled(!openable)
+			openBtn.Children(func() {
+				ui.Box(c).Size(56, 76).Radius(8).Clip().Background(pal.well).Children(func() {
+					if bmp := h.img.getSized(s.CoverURL, thumbEdge); bmp != nil {
+						ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
 					}
-					if tab == 0 {
-						if ui.Button(c.Key("track-unfav:"+e.SeriesID), "取消追剧").Clicked() {
-							a.hgToggleFavorite(hg.Series{ID: e.SeriesID, Title: e.Title, CoverURL: e.CoverURL, EpisodeCount: e.EpisodeCount})
-						}
-					} else {
-						if ui.Button(c.Key("track-del:"+e.SeriesID), "删除记录").Clicked() {
-							a.hgRemoveHistory(e.SeriesID)
-						}
+				})
+				ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					ui.Text(c, title).FontSize(14.5).FontWeight(600).
+						TextColor(onOff(openable && openBtn.Hovered(), pal.strong, pal.text)).SingleLine()
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(meta)
+					if when := ago(when, time.Now()); when != "" {
+						ui.Text(c, when).FontSize(11.5).TextColor(pal.faint).SingleLine()
 					}
 				})
 			})
+			if openable && openBtn.Clicked() {
+				a.hgOpenDetail(s)
+			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(actions)
 		})
-	}).Grow(1).Padding(4, 0, 12, 0)
+	})
+}
+
+// hgTag is a small rounded label in tone, as wide as its text.
+func hgTag(c *ui.Context, text string, tone ui.Color) {
+	ui.Row(c).Height(22).PaddingX(8).Radius(11).AlignItems(ui.Center).Background(tone.Alpha(0.12)).Label(text).Children(func() {
+		ui.Text(c, text).FontSize(11.5).FontWeight(600).TextColor(tone).SingleLine()
+	})
 }
 
 func (a *app) hgSearchView(c *ui.Context, h *hgApp, p *hgPage) {
@@ -820,9 +862,9 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 		fav       bool
 	)
 	if h.hist != nil && p.seriesID != "" {
-		histEntry, hasHist = h.hist.Get(p.seriesID)
-		fav = h.hist.IsFavorited(p.seriesID)
+		histEntry, hasHist = hgMergedProgress(h, p.seriesID)
 	}
+	fav = hgIsFavorited(h, p.seriesID)
 
 	ui.Scroll(c.Key("hg-detail-scroll:"+p.seriesID)).Grow(1).Padding(8, 24+barGutter, 28, 24).Gap(20).Children(func() {
 		if p.err.Kind != hg.ErrKindNone {
@@ -909,12 +951,33 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 				// Primary CTA + Favorite toggle
 				ui.Row(c.Key("hg-detail-actions")).Gap(10).Margin(6, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 					if s.IsUpcoming() && len(p.episodes) == 0 {
-						playBtn := ui.ButtonBase(c.Key("hg-detail-play")).Height(38).PaddingX(20).Gap(8).Radius(10).
-							AlignItems(ui.Center).FocusRing(false).Label("暂未上线").Disabled(true).
-							Background(pal.pillBg).Border(1, pal.pillBorder)
-						playBtn.Children(func() {
-							ui.Text(c, "暂未上线").FontSize(13.5).FontWeight(600).TextColor(pal.muted).SingleLine()
+						localRes := a.hgLocalReserved(p.seriesID)
+						cloudRes := a.hgCloudReserved(p.seriesID)
+						reserved := localRes || cloudRes
+						busy := h.auth.reserveBusy[p.seriesID]
+						label := "预约上线提醒"
+						switch {
+						case busy:
+							label = "预约中…"
+						case localRes:
+							label = "已预约"
+						case cloudRes:
+							label = "已预约 · 开启本机提醒"
+						}
+						rb := ui.ButtonBase(c.Key("hg-detail-reserve")).Height(38).PaddingX(20).Gap(8).Radius(10).
+							AlignItems(ui.Center).FocusRing(false).Label(label).Disabled(busy)
+						if reserved {
+							rb.Background(pal.accent.Alpha(0.12)).Border(1, pal.accent.Alpha(0.4))
+						} else {
+							rb.Background(onOff(rb.Hovered(), pal.accent.Alpha(0.9), pal.accent))
+						}
+						rb.Children(func() {
+							ui.Icon(c, onOff(reserved, iconCheck, iconBell)).Size(14, 14).TextColor(onOff(reserved, pal.accent, white))
+							ui.Text(c, label).FontSize(13.5).FontWeight(700).TextColor(onOff(reserved, pal.accent, white)).SingleLine()
 						})
+						if rb.Clicked() {
+							a.hgToggleReservation(p.series, hgCurrentSeason(p.seasons, p.seriesID))
+						}
 					} else {
 						resumeIdx := 0
 						playLabel := "开始播放"
@@ -962,7 +1025,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 				ui.Text(c, "系列季数").FontSize(15).FontWeight(700).TextColor(pal.strong)
 				ui.ScrollHorizontal(c.Key("hg-seasons-row")).Height(34+barGutter).Padding(0, 0, barGutter, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 					for i, sn := range p.seasons {
-						label := hgSeasonPillLabel(sn, i)
+						label := a.hgSeasonLabel(sn, i)
 						on := sn.SeriesID == p.seriesID
 						if a.hgSeasonPill(c, fmt.Sprintf("season:%s:%d", sn.SeriesID, i), label, on, sn.IsUpcoming()) {
 							a.hgSwitchSeason(p, sn)
@@ -1169,6 +1232,9 @@ func (a *app) hgSeriesCard(c *ui.Context, h *hgApp, s hg.Series) ui.Element {
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
 			}
 			badge := s.DisplayStatus()
+			if s.IsUpcoming() && a.hgReserved(s.ID) {
+				badge = "已预约 · " + badge
+			}
 			if badge != "" || s.Score != "" {
 				ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(22, 8, 7, 8).Gap(6).AlignItems(ui.Center).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.72), 180).Children(func() {

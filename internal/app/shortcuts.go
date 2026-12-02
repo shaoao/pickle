@@ -70,7 +70,7 @@ var hgKeys = []playerKey{
 // windowKeys are both players'.
 var windowKeys = []playerKey{
 	{0, ui.KeyJ, "J", "清屏", func(a *app, _ *slot) { a.clear = !a.clear }},
-	{0, ui.KeyH, "H", "全屏", func(a *app, _ *slot) { a.setFullScreen(!a.fullScreen()) }},
+	{0, ui.KeyH, "H", "全屏", func(a *app, _ *slot) { a.toggleFullScreen() }},
 	{0, ui.KeyY, "Y", "网页全屏", func(a *app, _ *slot) { a.toggleTheater() }},
 	{ui.Shift, ui.KeyEqual, "Shift + +", "增大音量", func(a *app, _ *slot) { a.nudgeVolume(0.1) }},
 	{ui.Shift, ui.KeyMinus, "Shift + -", "减小音量", func(a *app, _ *slot) { a.nudgeVolume(-0.1) }},
@@ -208,6 +208,8 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 	case a.rrPlaying() && a.rr.player != nil:
 		keys = nil
 	case (a.tvPlaying() || a.tvLivePlaying()) && a.tv.player != nil:
+		keys = nil
+	case a.biliPlaying() || a.biliLivePlaying(): // its seek keys are the view's
 		keys = nil
 	case s != nil:
 		keys = douyinKeys

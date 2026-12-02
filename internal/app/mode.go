@@ -160,6 +160,18 @@ func (a *app) ensureHG() *hgApp {
 		hist, _ = hg.NewHistoryStore("")
 	}
 	h.hist = hist
+	resPath := ""
+	if dir := a.hgDir(); dir != "" {
+		resPath = filepath.Join(dir, hgReservationsFile)
+	}
+	res, rerr := hg.NewReservationStore(resPath)
+	if rerr != nil {
+		if h.err == "" {
+			h.err = rerr.Error()
+		}
+		res, _ = hg.NewReservationStore("")
+	}
+	h.res = res
 	for _, ch := range hgDiscoverChannels {
 		a.loadHGDiscoverCache(h, ch)
 	}

@@ -1541,7 +1541,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
-				a.setFullScreen(!full)
+				a.toggleFullScreen()
 			}
 		})
 	})
@@ -1840,6 +1840,20 @@ func (a *app) setFullScreen(on bool) {
 		a.win.SetFullScreen(on)
 	}
 	a.theater = on
+}
+
+// toggleFullScreen enters full screen, or leaves it for the layout it came
+// from: 网页全屏 stays 网页全屏 on the way out (upstream v0.2.57). Escape and
+// the back buttons still leave both through setFullScreen.
+func (a *app) toggleFullScreen() {
+	on := !a.fullScreen()
+	if on {
+		a.theaterPrev = a.theater
+	}
+	if a.win != nil {
+		a.win.SetFullScreen(on)
+	}
+	a.theater = on || a.theaterPrev
 }
 
 // progressFPS is how often the bar's fill moves on as the video plays: a few

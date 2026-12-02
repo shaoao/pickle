@@ -94,17 +94,17 @@ type biliLivePlayer struct {
 	followBusy bool
 
 	// Real-time WebSocket danmaku & live chat
-	startedAt  time.Time
-	wsStop     func()
-	wsGen      int
-	wsOnline   bool
-	msgSeq     int64
-	messages   []biliLiveMsg
-	screenDMs  []bili.Danmaku // live bullets fed to GPU danmakuLayer
-	dm         dmField
-	chatList   ui.ListState
-	chatDraft  string
-	chatBox    ui.Handle
+	startedAt   time.Time
+	wsStop      func()
+	wsGen       int
+	wsOnline    bool
+	msgSeq      int64
+	messages    []biliLiveMsg
+	screenDMs   []bili.Danmaku // live bullets fed to GPU danmakuLayer
+	dm          dmField
+	chatList    ui.ListState
+	chatDraft   string
+	chatBox     ui.Handle
 	chatSending bool
 }
 
@@ -141,6 +141,7 @@ func (lp *biliLivePlayer) applyVolume(gain float64, muted bool) {
 	}
 	if lp.pl.live != nil {
 		lp.pl.live.SetMuted(muted)
+		lp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		lp.pl.live.SetVolume(gain)
 	}
 	if cp, ok := lp.pl.vp.(hgClockPlayer); ok {
@@ -655,7 +656,7 @@ func (a *app) biliLiveCard(c *ui.Context, b *biliApp, r bili.LiveRoom) ui.Elemen
 	return ui.Column(c).AlignItems(ui.Stretch).Gap(6).Children(func() {
 		mainBtn := ui.ButtonBase(c.Key("blive-main")).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(r.Title)
 		mainBtn.Children(func() {
-			cover := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(6).Clip().Background(pal.well).
+			cover := ui.Box(c).AspectRatio(16.0/9.0).Radius(6).Clip().Background(pal.well).
 				Border(1, onOff(mainBtn.Hovered(), pal.cardHoverBd, pal.cardBorder))
 			cover.Children(func() {
 				if bmp := b.img.getSized(bili.ResizeImageURL(r.Cover, 640, 360), coverEdge); bmp != nil {
@@ -991,7 +992,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				}
 				full := a.fullScreen()
 				if iconButton(c.Key("blive-full"), onOff(full, iconShrink, iconExpand), 16, white, "全屏").Clicked() {
-					a.setFullScreen(!full)
+					a.toggleFullScreen()
 				}
 				if show[biliLiveBarDrawer] && chip(c.Key("blive-drawer-toggle"), onOff(lp.drawerOpen, "收起栏", "展开栏"), lp.drawerOpen).Label("切换侧栏").Clicked() {
 					lp.drawerOpen = !lp.drawerOpen

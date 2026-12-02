@@ -410,6 +410,7 @@ func (yp *ytPlayer) applyVolume(gain float64, muted bool) {
 	}
 	if yp.pl.live != nil {
 		yp.pl.live.SetMuted(muted)
+		yp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		yp.pl.live.SetVolume(gain)
 	}
 	if cp, ok := yp.pl.vp.(hgClockPlayer); ok {
@@ -1537,7 +1538,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				a.toggleTheater()
 			}
 			if iconButton(c.Key("yt-fs-btn"), onOff(a.fullScreen(), iconShrink, iconExpand), 16, white, "全屏").Clicked() {
-				a.setFullScreen(!a.fullScreen())
+				a.toggleFullScreen()
 			}
 		})
 	})

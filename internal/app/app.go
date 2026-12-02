@@ -327,33 +327,35 @@ type app struct {
 	dmSprites      dmSpriteCache           // cached GPU canvases for flying bullet comments
 	dmSettingsOpen bool                    // the bar's danmaku style popover
 
-	quality     string  // the definition chosen, "" or "智能" for Douyin's pick
-	liveQuality string  // the live room definition chosen, "" or "智能" for live default
-	volume      float64 // 0 to 1
-	muted       bool
-	clear       bool    // 清屏: the video alone, without its text, rail or bullet comments
-	theater     bool    // 网页全屏: the video fills the window, the dock and bars away
-	topLeftEnd  float32 // the top bar's left group's right edge, as laid out last (searchField)
-	topRightX   float32 // the top-right buttons' left edge, as laid out last
-	autoTheater bool    // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
-	wasSmall    bool    // the window was smaller than the regular layout needs, as last laid out
-	regularSize [2]int  // the window's size as the regular layout last had it
-	minSize     [2]int  // the least size last given the window
-	qualityOpen bool    // the bar's menus
-	speedOpen   bool
-	volumeOpen  bool
-	volumeRect  ui.Rect      // where the volume slider was last frame, to cross to it
-	volumeDrag  bool         // the volume slider is being dragged, which keeps it showing
-	accountRect ui.Rect      // where that card was last frame, to cross into it
-	accountMute bool         // a press inside it closed it: not again until the pointer leaves
-	pip         *mygo.Window // 小窗, which shows the current video over other windows
-	pipOn       bool
-	alwaysOnTop bool    // 窗口置顶: session-only, resets to false on restart
-	seeThrough  float64 // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
-	dmText      string  // the bullet comment being written
-	dmBox       ui.Handle
-	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
-	laterBusy   map[string]bool // those with a change on its way
+	quality      string  // the definition chosen, "" or "智能" for Douyin's pick
+	liveQuality  string  // the live room definition chosen, "" or "智能" for live default
+	volume       float64 // 0 to 1
+	muted        bool
+	loudnessNorm bool    // 音量均衡: level every stream's loudness (upstream v0.2.56)
+	clear        bool    // 清屏: the video alone, without its text, rail or bullet comments
+	theater      bool    // 网页全屏: the video fills the window, the dock and bars away
+	theaterPrev  bool    // the layout to return to after full screen (upstream v0.2.57)
+	topLeftEnd   float32 // the top bar's left group's right edge, as laid out last (searchField)
+	topRightX    float32 // the top-right buttons' left edge, as laid out last
+	autoTheater  bool    // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
+	wasSmall     bool    // the window was smaller than the regular layout needs, as last laid out
+	regularSize  [2]int  // the window's size as the regular layout last had it
+	minSize      [2]int  // the least size last given the window
+	qualityOpen  bool    // the bar's menus
+	speedOpen    bool
+	volumeOpen   bool
+	volumeRect   ui.Rect      // where the volume slider was last frame, to cross to it
+	volumeDrag   bool         // the volume slider is being dragged, which keeps it showing
+	accountRect  ui.Rect      // where that card was last frame, to cross into it
+	accountMute  bool         // a press inside it closed it: not again until the pointer leaves
+	pip          *mygo.Window // 小窗, which shows the current video over other windows
+	pipOn        bool
+	alwaysOnTop  bool    // 窗口置顶: session-only, resets to false on restart
+	seeThrough   float64 // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	dmText       string  // the bullet comment being written
+	dmBox        ui.Handle
+	later        map[string]bool // the videos in 稍后再看, by ID, as far as known
+	laterBusy    map[string]bool // those with a change on its way
 	// sendDanmaku and setLater write to Douyin; a test puts its own.
 	sendDanmaku func(id string, at time.Duration, text string) error
 	setLater    func(id string, on bool) error
@@ -428,6 +430,7 @@ type app struct {
 
 	mode          appMode
 	brandMenuOpen bool
+	newHGAccount  func(hg.Service) hgAccountAPI // test hook for the Hongguo account service
 	hg            *hgApp
 	bili          *biliApp
 	yt            *ytApp
@@ -943,6 +946,10 @@ func (a *app) setLiveQuality(q string) {
 // reads as it plays; the view sets it.
 var volumeNow atomicFloat
 
+// loudnessNormNow is whether streams level their loudness (音量均衡): a stream
+// takes it as it opens, and again whenever its sound is set (upstream v0.2.56).
+var loudnessNormNow atomic.Bool
+
 // atomicFloat is a float64 that goroutines read and write.
 type atomicFloat struct{ bits atomic.Uint64 }
 
@@ -968,6 +975,7 @@ func (a *app) setVolume(v float64, muted bool) {
 				s.ap.SetVolume(g)
 			}
 			if s.live != nil {
+				s.live.SetLoudnessNorm(loudnessNormNow.Load())
 				s.live.SetVolume(g)
 			}
 		}
@@ -977,6 +985,14 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.ytApplyVolume(g, muted)
 	a.rrApplyVolume(g, muted)
 	a.tvApplyVolume(g, muted)
+}
+
+// setLoudnessNorm turns 音量均衡 on or off for every stream, open or not
+// (upstream v0.2.56).
+func (a *app) setLoudnessNorm(on bool) {
+	a.loudnessNorm = on
+	loudnessNormNow.Store(on)
+	a.setVolume(a.volume, a.muted) // each player sets its sound with loudnessNormNow
 }
 
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then

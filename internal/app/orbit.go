@@ -578,6 +578,8 @@ func (a *app) topRight(c *ui.Context) {
 					a.openActiveLogin()
 				}
 			}
+		} else if a.mode == modeHongguo && a.hg != nil {
+			a.hgAccountCapsule(c, 100) // upstream v0.2.56: 红果扫码登录 capsule
 		} else if a.mode == modeBili && a.bili != nil {
 			b := a.bili
 			if b.signedIn {

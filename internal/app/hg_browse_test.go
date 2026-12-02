@@ -27,6 +27,7 @@ type stubHGService struct {
 	filterFn         func(ctx context.Context, genre string, selected map[string]string, cursor string) (hg.Page[hg.Series], error)
 	newReleasesFn    func(ctx context.Context, date, cursor string) (hg.NewReleasePage, error)
 	getSeriesFn      func(ctx context.Context, seriesID string) (hg.Series, error)
+	batchFn          func(ctx context.Context, seriesIDs []string) ([]hg.Series, error)
 	episodesFn       func(ctx context.Context, seriesID string) ([]hg.Episode, error)
 	seasonsFn        func(ctx context.Context, seriesID string) ([]hg.Season, error)
 	recommendFn      func(ctx context.Context, seriesID string) ([]hg.Series, error)
@@ -133,10 +134,6 @@ func (s *stubHGService) NewReleases(ctx context.Context, date, cursor string) (h
 	return hg.NewReleasePage{}, nil
 }
 
-func (s *stubHGService) GetSeriesBatch(context.Context, []string) ([]hg.Series, error) {
-	return nil, nil
-}
-
 func (s *stubHGService) GetSeries(ctx context.Context, seriesID string) (hg.Series, error) {
 	s.mu.Lock()
 	fn := s.getSeriesFn
@@ -145,6 +142,16 @@ func (s *stubHGService) GetSeries(ctx context.Context, seriesID string) (hg.Seri
 		return fn(ctx, seriesID)
 	}
 	return hg.Series{ID: seriesID}, nil
+}
+
+func (s *stubHGService) GetSeriesBatch(ctx context.Context, seriesIDs []string) ([]hg.Series, error) {
+	s.mu.Lock()
+	fn := s.batchFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, seriesIDs)
+	}
+	return nil, nil
 }
 
 func (s *stubHGService) ListEpisodes(ctx context.Context, seriesID string) ([]hg.Episode, error) {

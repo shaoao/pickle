@@ -293,6 +293,7 @@ func (tp *tvPlayer) ended(at, dur time.Duration) bool {
 
 func (tp *tvPlayer) applyVolume(gain float64, muted bool) {
 	if tp.pl.live != nil {
+		tp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		tp.pl.live.SetMuted(muted)
 		tp.pl.live.SetVolume(gain)
 	}
@@ -1881,7 +1882,7 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("tv-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
-				a.setFullScreen(!full)
+				a.toggleFullScreen()
 			}
 			if show[tvBarDrawer] && chip(c.Key("tv-drawer-toggle"), onOff(tp.drawerOpen, "收起栏", "展开栏"), tp.drawerOpen).Label("切换侧栏").Clicked() {
 				tp.drawerOpen = !tp.drawerOpen
