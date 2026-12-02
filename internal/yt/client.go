@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/media"
 	"douyin/internal/netproxy"
 	"douyin/internal/tiktok"
 )
@@ -618,6 +619,20 @@ func populateWatchFromPlayer(sess *WatchSession, playerResp map[string]any) {
 		}
 	}
 	sess.Subtitles = parseCaptions(playerResp)
+	sess.Loudness = audioConfigLoudness(asMap(getPath(playerResp, "playerConfig", "audioConfig")))
+}
+
+// audioConfigLoudness reads a track's loudness from playerConfig.audioConfig,
+// as in {"loudnessDb":0.99,"perceptualLoudnessDb":-13.01}: loudnessDb is
+// relative to YouTube's -14 LUFS target, perceptualLoudnessDb is absolute.
+func audioConfigLoudness(ac map[string]any) media.LoudnessMeta {
+	if db, ok := ac["loudnessDb"].(float64); ok {
+		return media.NewLoudnessMeta(-14+db, 0)
+	}
+	if lufs, ok := ac["perceptualLoudnessDb"].(float64); ok {
+		return media.NewLoudnessMeta(lufs, 0)
+	}
+	return media.LoudnessMeta{}
 }
 
 func (c *Client) watchViaPlayer(ctx context.Context, id string, sts int, jsURL string) (*WatchSession, bool) {

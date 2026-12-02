@@ -18,18 +18,18 @@ import (
 type stubHGService struct {
 	mu sync.Mutex
 
-	discoverFn    func(ctx context.Context, channel, cursor string) (hg.Page[hg.Series], error)
-	searchFn      func(ctx context.Context, query, cursor string, filters []string) (hg.Page[hg.Series], error)
-	suggestFn     func(ctx context.Context, prefix string) ([]string, error)
-	hotSearchFn   func(ctx context.Context) (hg.HotSearch, error)
-	shortRankFn   func(ctx context.Context, content, board, cursor string) (hg.ShortRankPage, error)
-	filterPanelFn func(ctx context.Context, genre string) ([]hg.FilterRow, error)
-	filterFn      func(ctx context.Context, genre string, selected map[string]string, cursor string) (hg.Page[hg.Series], error)
-	newReleasesFn func(ctx context.Context, date, cursor string) (hg.NewReleasePage, error)
-	getSeriesFn   func(ctx context.Context, seriesID string) (hg.Series, error)
-	episodesFn    func(ctx context.Context, seriesID string) ([]hg.Episode, error)
-	seasonsFn     func(ctx context.Context, seriesID string) ([]hg.Season, error)
-	recommendFn   func(ctx context.Context, seriesID string) ([]hg.Series, error)
+	discoverFn       func(ctx context.Context, channel, cursor string) (hg.Page[hg.Series], error)
+	searchFn         func(ctx context.Context, query, cursor string, filters []string) (hg.Page[hg.Series], error)
+	suggestFn        func(ctx context.Context, prefix string) ([]string, error)
+	hotSearchFn      func(ctx context.Context) (hg.HotSearch, error)
+	shortRankFn      func(ctx context.Context, content, board, cursor string) (hg.ShortRankPage, error)
+	filterPanelFn    func(ctx context.Context, genre string) ([]hg.FilterRow, error)
+	filterFn         func(ctx context.Context, genre string, selected map[string]string, cursor string) (hg.Page[hg.Series], error)
+	newReleasesFn    func(ctx context.Context, date, cursor string) (hg.NewReleasePage, error)
+	getSeriesFn      func(ctx context.Context, seriesID string) (hg.Series, error)
+	episodesFn       func(ctx context.Context, seriesID string) ([]hg.Episode, error)
+	seasonsFn        func(ctx context.Context, seriesID string) ([]hg.Season, error)
+	recommendFn      func(ctx context.Context, seriesID string) ([]hg.Series, error)
 	personFn         func(ctx context.Context, userID string) (hg.Person, error)
 	personWorksFn    func(ctx context.Context, userID, cursor string) (hg.Page[hg.Series], error)
 	epCommentsFn     func(ctx context.Context, seriesID, episodeID, cursor string) (hg.CommentPage, error)
@@ -131,6 +131,10 @@ func (s *stubHGService) NewReleases(ctx context.Context, date, cursor string) (h
 		return fn(ctx, date, cursor)
 	}
 	return hg.NewReleasePage{}, nil
+}
+
+func (s *stubHGService) GetSeriesBatch(context.Context, []string) ([]hg.Series, error) {
+	return nil, nil
 }
 
 func (s *stubHGService) GetSeries(ctx context.Context, seriesID string) (hg.Series, error) {

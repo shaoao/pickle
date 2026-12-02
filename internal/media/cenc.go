@@ -246,6 +246,76 @@ func newCENCPlan(ctx context.Context, client *http.Client, source string, header
 	return p, nil
 }
 
+// newFragmentedCENCPlan builds the plan for one fragmented CENC track from its
+// already fetched init segment (ftyp+moov at initOffset), with no HTTP round
+// trip. Moofs are recorded later, as their subsegments arrive, by
+// parseFragments; source only serves saio aux data stored outside a moof.
+func newFragmentedCENCPlan(client *http.Client, source string, headers map[string]string, key, init []byte, initOffset uint64) (*cencPlan, error) {
+	if len(key) != 16 {
+		return nil, errors.New("media: decrypt key must be 16 bytes")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	p := &cencPlan{
+		source:      source,
+		headers:     headers,
+		client:      client,
+		block:       block,
+		fragmented:  true,
+		tracks:      make(map[uint32]*trackMeta),
+		parsedMoofs: make(map[uint64]bool),
+	}
+	boxes, err := parseBoxes(init, initOffset)
+	if err != nil {
+		return nil, fmt.Errorf("media: parse CENC init: %w", err)
+	}
+	for _, b := range boxes {
+		if b.typ != fourCC("moov") {
+			continue
+		}
+		hasMvex, _, err := p.parseMoov(context.Background(), init[b.offset-initOffset:b.end()-initOffset], b)
+		if err != nil {
+			return nil, err
+		}
+		if !hasMvex {
+			return nil, errors.New("media: CENC init is not fragmented (no mvex)")
+		}
+		p.sortIndexLocked()
+		return p, nil
+	}
+	return nil, errors.New("media: CENC init missing moov box")
+}
+
+// parseFragments records every moof box lying wholly inside buf, the file
+// bytes at offset, so transformChunk can decrypt the samples it describes.
+// Moofs already recorded are skipped, so concurrent callers converge.
+func (p *cencPlan) parseFragments(ctx context.Context, buf []byte, offset uint64) error {
+	p.fragMu.Lock()
+	defer p.fragMu.Unlock()
+	end := offset + uint64(len(buf))
+	changed := false
+	for pos := offset; pos+8 <= end; {
+		box, err := parseBoxHeader(buf[pos-offset:], pos, end)
+		if err != nil {
+			break // the rest of this box lies past buf
+		}
+		if box.typ == fourCC("moof") && !p.parsedMoofs[pos] {
+			if err := p.parseMoofLocked(ctx, buf[pos-offset:box.end()-offset], box); err != nil {
+				return err
+			}
+			p.parsedMoofs[pos] = true
+			changed = true
+		}
+		pos = box.end()
+	}
+	if changed {
+		p.sortIndexLocked()
+	}
+	return nil
+}
+
 func (p *cencPlan) addCached(offset uint64, data []byte) {
 	if len(data) == 0 {
 		return
@@ -1540,6 +1610,11 @@ func (p *cencPlan) loadAndParseMoofLocked(ctx context.Context, moof mp4Box) erro
 	if err != nil {
 		return err
 	}
+	return p.parseMoofLocked(ctx, buf, moof)
+}
+
+// parseMoofLocked records the samples of one moof box whose bytes are buf.
+func (p *cencPlan) parseMoofLocked(ctx context.Context, buf []byte, moof mp4Box) error {
 	children, err := parseBoxes(buf[moof.headerSize:], moof.payloadOffset())
 	if err != nil {
 		return err

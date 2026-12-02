@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/media"
 )
 
 // Config configures a YouTube InnerTube client.
@@ -170,7 +172,8 @@ type WatchSession struct {
 	BgChallenge     *BotGuardChallenge
 	IsLive          bool
 	PlayabilityErr  string
-	NeedSignIn      bool // YouTube wants a sign-in and no web sign-in got past it
+	NeedSignIn      bool               // YouTube wants a sign-in and no web sign-in got past it
+	Loudness        media.LoudnessMeta // the track's integrated loudness from playerConfig.audioConfig
 }
 
 // VideoDetail holds rich metadata displayed on the 16:9 watch page.

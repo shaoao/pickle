@@ -93,12 +93,30 @@ func isDirectHost(host string) bool {
 	return !strings.Contains(host, ".")
 }
 
+// overseasOnlyHost reports hosts unreachable from mainland China, which fall
+// back to the OS system proxy like TikTok/YouTube. Other API hosts stay direct
+// so a global-mode proxy cannot geo-block domestic sites.
+func overseasOnlyHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	for _, d := range []string{"themoviedb.org", "tmdb.org"} {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Client) proxyFor(req *http.Request) (*url.URL, error) {
 	if req != nil && req.URL != nil && isDirectHost(req.URL.Hostname()) {
 		return nil, nil
 	}
 	if u := c.proxy.Load(); u != nil {
 		return u, nil
+	}
+	if req != nil && req.URL != nil && overseasOnlyHost(req.URL.Hostname()) {
+		if u := netproxy.System(req.URL.Scheme); u != nil {
+			return u, nil
+		}
 	}
 	return http.ProxyFromEnvironment(req)
 }

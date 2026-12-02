@@ -20,6 +20,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -55,6 +56,8 @@ type WarmVideo struct {
 	err      error
 	closed   bool
 	opened   bool
+
+	loudness StreamOptions // its Loudness and LoudnessNorm, for the Live opened
 }
 
 func PreloadVideo(source string, headers map[string]string) *WarmVideo {
@@ -74,8 +77,9 @@ func PreloadStream(ctx context.Context, source string, opts StreamOptions) *Warm
 	}
 	wctx, cancel := context.WithCancel(ctx)
 	w := &WarmVideo{
-		done:   make(chan struct{}),
-		cancel: cancel,
+		done:     make(chan struct{}),
+		cancel:   cancel,
+		loudness: StreamOptions{Loudness: opts.Loudness, LoudnessNorm: opts.LoudnessNorm},
 	}
 	var hdrCopy map[string]string
 	if len(opts.Headers) > 0 {
@@ -165,15 +169,7 @@ func (w *WarmVideo) OpenContext(ctx context.Context, _ bool) (*Live, error) {
 		}
 		return nil, err
 	}
-	return &Live{
-		vp:      vp,
-		release: rel,
-		vod:     true,
-		paused:  true,
-		speed:   1,
-		volume:  1,
-		muted:   true,
-	}, nil
+	return newLive(vp, rel, true, w.loudness), nil
 }
 
 // Live wraps a mygo/ui/video player (Media Foundation + D3D11 GPU textures)
@@ -186,13 +182,43 @@ type Live struct {
 	paused      bool
 	closed      bool
 	speed       float64
-	volume      float64
 	muted       bool
 	pendingSeek time.Duration
 	hasPending  bool
 	seeking     bool
 	seekTarget  time.Duration
 	seekSince   time.Time
+
+	// Loudness levelling (loudness_windows.go): the leveler drives the
+	// engine's volume, from LoudnessMeta or, without it, from the peaks
+	// the process's audio session meters.
+	userVol     float64
+	normEnabled bool
+	meta        LoudnessMeta
+	leveler     *ScalarLeveler
+	appliedVol  float64       // the volume last handed the engine
+	lastEffVol  atomic.Uint64 // appliedVol's bits, for the meter
+	meterStop   chan struct{} // closes the meter loop; nil while none runs
+}
+
+func newLive(vp *ui.VideoPlayer, release func(), vod bool, opts StreamOptions) *Live {
+	l := &Live{
+		vp:          vp,
+		release:     release,
+		vod:         vod,
+		paused:      true,
+		speed:       1,
+		muted:       true,
+		userVol:     1,
+		normEnabled: opts.LoudnessNorm,
+		meta:        opts.Loudness,
+		leveler:     NewScalarLeveler(opts.Loudness),
+	}
+	l.lastEffVol.Store(math.Float64bits(1))
+	if l.normEnabled {
+		l.applyVolumeLocked()
+	}
+	return l
 }
 
 // The Open functions wait for a stream's first answer through the loopback
@@ -258,15 +284,7 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 		}
 		release = rel
 	}
-	return &Live{
-		vp:      vp,
-		release: release,
-		vod:     vod,
-		paused:  true,
-		speed:   1,
-		volume:  1,
-		muted:   true,
-	}, nil
+	return newLive(vp, release, vod, opts), nil
 }
 
 // Player returns the underlying mygo/ui/video player so ui.Video presents the
@@ -284,6 +302,9 @@ func (l *Live) Sync() {
 	defer l.mu.Unlock()
 	if l.closed || l.vp == nil {
 		return
+	}
+	if l.normEnabled {
+		l.levelLocked()
 	}
 	if l.hasPending && (l.vp.Ready() || l.vp.Duration() > 0) {
 		at := l.pendingSeek
@@ -336,7 +357,7 @@ func (l *Live) Play() {
 	}
 	l.paused = false
 	l.vp.SetMuted(l.muted)
-	l.vp.SetVolume(l.volume)
+	l.applyVolumeLocked()
 	l.vp.SetRate(l.speed)
 	l.vp.Play()
 }
@@ -349,6 +370,7 @@ func (l *Live) Pause() {
 	}
 	l.paused = true
 	l.vp.Pause()
+	l.syncMeterLocked()
 }
 
 func (l *Live) SetSpeed(speed float64) {
@@ -372,6 +394,7 @@ func (l *Live) SetMuted(muted bool) {
 	}
 	l.muted = muted
 	l.vp.SetMuted(muted)
+	l.syncMeterLocked()
 }
 
 func (l *Live) SetVolume(volume float64) {
@@ -383,8 +406,8 @@ func (l *Live) SetVolume(volume float64) {
 	if l.closed || l.vp == nil {
 		return
 	}
-	l.volume = max(0, min(1, volume))
-	l.vp.SetVolume(l.volume)
+	l.userVol = max(0, min(1, volume))
+	l.applyVolumeLocked()
 }
 
 func (l *Live) Seeking() bool {
@@ -560,6 +583,7 @@ func (l *Live) Close() error {
 		return nil
 	}
 	l.closed = true
+	l.syncMeterLocked()
 	// Detach under mu so concurrent setup/control calls immediately become no-ops.
 	vp := l.vp
 	l.vp = nil

@@ -6,13 +6,17 @@
 # this script builds the out-of-process HTTP companion JAR on demand.
 #
 # Usage:
-#   ./scripts/build-tvbox-engine.sh [--install] [--bundle-jre] [--out-dir DIR] [--zip FILE] [--repo URL] [--ref REF]
+#   ./scripts/build-tvbox-engine.sh [--install] [--bundle-jre] [--jre-arch x64|aarch64] [--out-dir DIR] [--zip FILE] [--repo URL] [--ref REF]
+#
+# --jre-arch builds the bundled macOS JRE for another CPU (Intel: x64) by
+# linking the jmods of a matching Temurin JDK, downloaded on demand.
 set -euo pipefail
 
 REPO="${TVBOX_ENGINE_REPO:-https://github.com/qfw66/xiugou-tv.git}"
 REF="${TVBOX_ENGINE_REF:-main}"
 INSTALL=0
 BUNDLE_JRE=0
+JRE_ARCH=""
 OUT_DIR=""
 ZIP_PATH=""
 
@@ -20,12 +24,13 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --install) INSTALL=1; shift ;;
     --bundle-jre) BUNDLE_JRE=1; shift ;;
+    --jre-arch) JRE_ARCH="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --zip) ZIP_PATH="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
     --ref) REF="$2"; shift 2 ;;
     -h|--help)
-      sed -n '2,12p' "$0"
+      sed -n '2,15p' "$0"
       exit 0
       ;;
     *)
@@ -173,8 +178,17 @@ for doc in LICENSE THIRD_PARTY_LICENSES.md; do
 done
 
 if [[ "$BUNDLE_JRE" -eq 1 ]]; then
+  JLINK_MODS=()
+  if [[ -n "$JRE_ARCH" ]]; then
+    feature="$(sed -n 's/^JAVA_VERSION="\([0-9]*\).*/\1/p' "$JDK_HOME/release")"
+    echo "==> Fetching Temurin $feature macOS $JRE_ARCH jmods..."
+    mkdir -p "$WORK/target-jdk"
+    curl -fsSL "https://api.adoptium.net/v3/binary/latest/$feature/ga/mac/$JRE_ARCH/jdk/hotspot/normal/eclipse" |
+      tar -xzf - -C "$WORK/target-jdk"
+    JLINK_MODS=(--module-path "$(echo "$WORK"/target-jdk/*/Contents/Home/jmods)")
+  fi
   echo "==> Building minimal private JRE via jlink..."
-  jlink \
+  jlink ${JLINK_MODS[@]+"${JLINK_MODS[@]}"} \
     --add-modules java.base,java.logging,java.xml,java.sql,java.naming,java.management,java.desktop,java.net.http,jdk.httpserver,jdk.crypto.ec,jdk.unsupported,jdk.zipfs \
     --strip-debug --no-man-pages --no-header-files --compress=zip-6 \
     --output "$DIST/jre"

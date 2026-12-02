@@ -3,11 +3,13 @@ package media
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,7 +31,9 @@ func dashFullBox(typ string, ver byte, flags uint32, body []byte) []byte {
 	return dashBox(typ, append(hdr, body...))
 }
 
-func makeSynthVideoInit(timescale uint32, mediaTimeOffset int32) []byte {
+// makeSynthInit builds ftyp+moov for one fragmented track whose stsd holds
+// the single sample entry given.
+func makeSynthInit(trackID, defaultDur, timescale uint32, mediaTimeOffset int32, entry []byte) []byte {
 	ftyp := dashBox("ftyp", []byte("iso5\x00\x00\x00\x01iso5dash"))
 
 	// mvhd v0 (timescale=1000)
@@ -37,16 +41,14 @@ func makeSynthVideoInit(timescale uint32, mediaTimeOffset int32) []byte {
 	binary.BigEndian.PutUint32(mvhdBody[8:12], 1000)
 	mvhd := dashFullBox("mvhd", 0, 0, mvhdBody)
 
-	// trex (track_ID=1, default_sample_duration=512)
 	trexBody := make([]byte, 20)
-	binary.BigEndian.PutUint32(trexBody[0:4], 1)
+	binary.BigEndian.PutUint32(trexBody[0:4], trackID)
 	binary.BigEndian.PutUint32(trexBody[4:8], 1)
-	binary.BigEndian.PutUint32(trexBody[8:12], 512)
+	binary.BigEndian.PutUint32(trexBody[8:12], defaultDur)
 	mvex := dashBox("mvex", dashFullBox("trex", 0, 0, trexBody))
 
-	// tkhd v0 (track_ID=1)
 	tkhdBody := make([]byte, 80)
-	binary.BigEndian.PutUint32(tkhdBody[8:12], 1)
+	binary.BigEndian.PutUint32(tkhdBody[8:12], trackID)
 	tkhd := dashFullBox("tkhd", 0, 3, tkhdBody)
 
 	// edts/elst v0
@@ -62,6 +64,16 @@ func makeSynthVideoInit(timescale uint32, mediaTimeOffset int32) []byte {
 	binary.BigEndian.PutUint32(mdhdBody[8:12], timescale)
 	mdhd := dashFullBox("mdhd", 0, 0, mdhdBody)
 
+	stsdBody := append([]byte{0, 0, 0, 1}, entry...)
+	stbl := dashBox("stbl", dashFullBox("stsd", 0, 0, stsdBody))
+	minf := dashBox("minf", stbl)
+	mdia := dashBox("mdia", append(mdhd, minf...))
+	trak := dashBox("trak", append(append(tkhd, edts...), mdia...))
+	moov := dashBox("moov", append(append(mvhd, mvex...), trak...))
+	return append(ftyp, moov...)
+}
+
+func makeSynthVideoInit(timescale uint32, mediaTimeOffset int32) []byte {
 	// avcC (4-byte NAL len, 1 SPS, 1 PPS)
 	sps := []byte{0x67, 0x64, 0x00, 0x1F, 0xAC}
 	pps := []byte{0x68, 0xEB, 0xE3, 0xCB}
@@ -78,43 +90,16 @@ func makeSynthVideoInit(timescale uint32, mediaTimeOffset int32) []byte {
 	binary.BigEndian.PutUint16(avc1Body[24:26], 1920)
 	binary.BigEndian.PutUint16(avc1Body[26:28], 1080)
 	avc1 := dashBox("avc1", append(avc1Body, dashBox("avcC", avcC.Bytes())...))
-
-	stsdBody := append([]byte{0, 0, 0, 1}, avc1...)
-	stbl := dashBox("stbl", dashFullBox("stsd", 0, 0, stsdBody))
-	minf := dashBox("minf", stbl)
-	mdia := dashBox("mdia", append(mdhd, minf...))
-	trak := dashBox("trak", append(append(tkhd, edts...), mdia...))
-	moov := dashBox("moov", append(append(mvhd, mvex...), trak...))
-	return append(ftyp, moov...)
+	return makeSynthInit(1, 512, timescale, mediaTimeOffset, avc1)
 }
 
 func makeSynthAudioInit(timescale uint32, mediaTimeOffset int32) []byte {
-	ftyp := dashBox("ftyp", []byte("iso5\x00\x00\x00\x01iso5dash"))
-	mvhdBody := make([]byte, 96)
-	binary.BigEndian.PutUint32(mvhdBody[8:12], 1000)
-	mvhd := dashFullBox("mvhd", 0, 0, mvhdBody)
+	return makeSynthInit(2, 1024, timescale, mediaTimeOffset, synthMP4AEntry("mp4a", timescale, nil))
+}
 
-	trexBody := make([]byte, 20)
-	binary.BigEndian.PutUint32(trexBody[0:4], 2)
-	binary.BigEndian.PutUint32(trexBody[4:8], 1)
-	binary.BigEndian.PutUint32(trexBody[8:12], 1024)
-	mvex := dashBox("mvex", dashFullBox("trex", 0, 0, trexBody))
-
-	tkhdBody := make([]byte, 80)
-	binary.BigEndian.PutUint32(tkhdBody[8:12], 2)
-	tkhd := dashFullBox("tkhd", 0, 3, tkhdBody)
-
-	elstBody := make([]byte, 16)
-	binary.BigEndian.PutUint32(elstBody[0:4], 1)
-	binary.BigEndian.PutUint32(elstBody[4:8], 4000)
-	binary.BigEndian.PutUint32(elstBody[8:12], uint32(mediaTimeOffset))
-	binary.BigEndian.PutUint16(elstBody[12:14], 1)
-	edts := dashBox("edts", dashFullBox("elst", 0, 0, elstBody))
-
-	mdhdBody := make([]byte, 20)
-	binary.BigEndian.PutUint32(mdhdBody[8:12], timescale)
-	mdhd := dashFullBox("mdhd", 0, 0, mdhdBody)
-
+// synthMP4AEntry builds an AAC-LC 48 kHz stereo sample entry of type typ
+// ("mp4a", or "enca" when encrypted) whose children are esds then tail.
+func synthMP4AEntry(typ string, timescale uint32, tail []byte) []byte {
 	// esds with AudioSpecificConfig = 0x11 0x90 (AAC-LC, 48kHz freqIdx=3, stereo ch=2)
 	decSpec := []byte{0x05, 0x02, 0x11, 0x90}
 	decCfgBody := append(make([]byte, 13), decSpec...)
@@ -128,15 +113,38 @@ func makeSynthAudioInit(timescale uint32, mediaTimeOffset int32) []byte {
 	binary.BigEndian.PutUint16(mp4aBody[16:18], 2)
 	binary.BigEndian.PutUint16(mp4aBody[18:20], 16)
 	binary.BigEndian.PutUint32(mp4aBody[24:28], timescale<<16)
-	mp4a := dashBox("mp4a", append(mp4aBody, esds...))
+	return dashBox(typ, append(append(mp4aBody, esds...), tail...))
+}
 
-	stsdBody := append([]byte{0, 0, 0, 1}, mp4a...)
-	stbl := dashBox("stbl", dashFullBox("stsd", 0, 0, stsdBody))
-	minf := dashBox("minf", stbl)
-	mdia := dashBox("mdia", append(mdhd, minf...))
-	trak := dashBox("trak", append(append(tkhd, edts...), mdia...))
-	moov := dashBox("moov", append(append(mvhd, mvex...), trak...))
-	return append(ftyp, moov...)
+// synthHVC1Entry builds a 1920x1080 HEVC Main L4 sample entry of type typ
+// ("hvc1", or "encv" when encrypted) whose children are hvcC then tail.
+func synthHVC1Entry(typ string, tail []byte) []byte {
+	var hvcC bytes.Buffer
+	hvcC.WriteByte(1)                                   // configurationVersion
+	hvcC.WriteByte(0x01)                                // profile_space 0, tier Main, profile_idc 1
+	hvcC.Write([]byte{0x60, 0, 0, 0})                   // profile compatibility flags 1 and 2
+	hvcC.Write([]byte{0x90, 0, 0, 0, 0, 0})             // progressive_source + frame_only constraints
+	hvcC.WriteByte(120)                                 // level_idc 4.0
+	hvcC.Write([]byte{0xF0, 0, 0xFC, 0xFD, 0xF8, 0xF8}) // spatial seg, parallelism, chroma 4:2:0, 8-bit
+	hvcC.Write([]byte{0, 0, 0x0F})                      // avgFrameRate, 4-byte NAL lengths
+	nals := [][]byte{
+		{0x40, 0x01, 0x0C, 0x01, 0xFF}, // VPS
+		{0x42, 0x01, 0x01, 0x01, 0x60}, // SPS
+		{0x44, 0x01, 0xC1, 0x72, 0xB4}, // PPS
+	}
+	hvcC.WriteByte(byte(len(nals)))
+	for _, nal := range nals {
+		hvcC.WriteByte(0x80 | nal[0]>>1) // array_completeness + NAL type
+		_ = binary.Write(&hvcC, binary.BigEndian, uint16(1))
+		_ = binary.Write(&hvcC, binary.BigEndian, uint16(len(nal)))
+		hvcC.Write(nal)
+	}
+	body := make([]byte, 78)
+	binary.BigEndian.PutUint16(body[6:8], 1)
+	binary.BigEndian.PutUint16(body[24:26], 1920)
+	binary.BigEndian.PutUint16(body[26:28], 1080)
+	body = append(body, dashBox("hvcC", hvcC.Bytes())...)
+	return dashBox(typ, append(body, tail...))
 }
 
 func makeSynthSIDX(ver byte, timescale uint32, ept uint64, firstOffset uint64, refs []struct {
@@ -169,7 +177,9 @@ type synthSample struct {
 	data []byte
 }
 
-func makeSynthFragment(trackID uint32, baseDecodeTime uint64, samples []synthSample) []byte {
+// makeSynthFragment builds moof+mdat; trafExtra boxes (e.g. senc) are appended
+// to the traf after its trun.
+func makeSynthFragment(trackID uint32, baseDecodeTime uint64, samples []synthSample, trafExtra ...[]byte) []byte {
 	var mdatPayload bytes.Buffer
 	for _, s := range samples {
 		mdatPayload.Write(s.data)
@@ -195,8 +205,11 @@ func makeSynthFragment(trackID uint32, baseDecodeTime uint64, samples []synthSam
 			_ = binary.Write(&trunBody, binary.BigEndian, s.cto)
 		}
 		trun := dashFullBox("trun", 1, trunFlags, trunBody.Bytes())
-		traf := dashBox("traf", append(append(tfhd, tfdt...), trun...))
-		return dashBox("moof", traf)
+		trafBody := append(append(tfhd, tfdt...), trun...)
+		for _, b := range trafExtra {
+			trafBody = append(trafBody, b...)
+		}
+		return dashBox("moof", dashBox("traf", trafBody))
 	}
 
 	moofDummy := buildMoof(0)
@@ -578,4 +591,317 @@ func TestStreamProxyMPDBridge(t *testing.T) {
 	if !strings.HasPrefix(string(master), "#EXTM3U") {
 		t.Fatalf("unexpected bridged playlist:\n%s", master)
 	}
+}
+
+// cencDASHFile is one synthetic CENC-protected fMP4 DASH track (enc) and
+// the bytes the proxy must serve for it (clear): the same layout with
+// encv/enca renamed back, sinf and senc turned into zeroed free boxes, and
+// every sample decrypted.
+type cencDASHFile struct {
+	enc, clear []byte
+	sidx       *SIDX
+	samples    [][]byte // clear sample payloads, in file order
+}
+
+// buildCENCDASHFile encrypts segs with AES-128-CTR (cenc, 8-byte IVs).
+// clearLead > 0 leaves that many bytes of each sample clear (a subsample
+// entry); 0 encrypts whole samples. pad inserts a top-level free box of that
+// size between moov and sidx.
+func buildCENCDASHFile(t *testing.T, key []byte, trackID, timescale uint32, entry func(typ string, tail []byte) []byte, origFmt, encFmt string, pad int, clearLead int, segs [][]synthSample) cencDASHFile {
+	t.Helper()
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freeLike := func(b []byte) []byte { return dashBox("free", make([]byte, len(b)-8)) }
+
+	sinf := makeSinfBox(origFmt, "cenc", 8, nil)
+	encHead := makeSynthInit(trackID, 1024, timescale, 0, entry(encFmt, sinf))
+	clearHead := makeSynthInit(trackID, 1024, timescale, 0, entry(origFmt, freeLike(sinf)))
+	if pad > 0 {
+		encHead = append(encHead, dashBox("free", make([]byte, pad-8))...)
+		clearHead = append(clearHead, dashBox("free", make([]byte, pad-8))...)
+	}
+
+	var (
+		encFrags, clearFrags []byte
+		refs                 []struct{ size, dur uint32 }
+		samples              [][]byte
+		bdt                  uint64
+	)
+	for si, seg := range segs {
+		var entries []sencEntry
+		encSamples := make([]synthSample, len(seg))
+		var dur uint32
+		for j, s := range seg {
+			var e sencEntry
+			e.iv = [16]byte{byte(trackID), byte(si), byte(j), 0xA5, 0x5A, 0x01, 0x02, 0x03}
+			if clearLead > 0 {
+				e.subsamples = []cencSubsample{{clearBytes: uint32(clearLead), protectedBytes: uint32(len(s.data) - clearLead)}}
+			}
+			entries = append(entries, e)
+			data := bytes.Clone(s.data)
+			encryptSampleInPlace(block, data, e)
+			encSamples[j] = synthSample{dur: s.dur, cto: s.cto, data: data}
+			samples = append(samples, s.data)
+			dur += s.dur
+		}
+		senc := makeSencBox(entries, 8, clearLead > 0)
+		encFrag := makeSynthFragment(trackID, bdt, encSamples, senc)
+		clearFrag := makeSynthFragment(trackID, bdt, seg, freeLike(senc))
+		encFrags = append(encFrags, encFrag...)
+		clearFrags = append(clearFrags, clearFrag...)
+		refs = append(refs, struct{ size, dur uint32 }{uint32(len(encFrag)), dur})
+		bdt += uint64(dur)
+	}
+	sidxBox := makeSynthSIDX(0, timescale, 0, 0, refs)
+	sidx, err := ParseSIDX(sidxBox, uint64(len(encHead)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cencDASHFile{
+		enc:     append(append(encHead, sidxBox...), encFrags...),
+		clear:   append(append(clearHead, sidxBox...), clearFrags...),
+		sidx:    sidx,
+		samples: samples,
+	}
+}
+
+// buildHongguoLikeDASH builds a 红果-style pair: CENC HEVC video (subsample
+// encryption, NAL length + header clear) whose sidx sits past the 32 KiB head
+// probe, and CENC AAC audio (whole-sample encryption) shorter than 32 KiB.
+func buildHongguoLikeDASH(t *testing.T, key []byte) (video, audio cencDASHFile) {
+	t.Helper()
+	pattern := func(seed byte, n int) []byte {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = seed + byte(i*7)
+		}
+		return b
+	}
+	hevc := func(nalType byte, seed byte) []byte {
+		return makeAVCCSample(append([]byte{nalType << 1, 0x01}, pattern(seed, 300)...))
+	}
+	video = buildCENCDASHFile(t, key, 1, 16000, synthHVC1Entry, "hvc1", "encv", 40<<10, 6, [][]synthSample{
+		{{dur: 8000, data: hevc(19, 0x10)}, {dur: 8000, data: hevc(1, 0x20)}},
+		{{dur: 8000, data: hevc(19, 0x30)}, {dur: 8000, data: hevc(1, 0x40)}},
+	})
+	aac := func(seed byte) synthSample { return synthSample{dur: 24000, data: pattern(seed, 96)} }
+	audioEntry := func(typ string, tail []byte) []byte { return synthMP4AEntry(typ, 48000, tail) }
+	audio = buildCENCDASHFile(t, key, 2, 48000, audioEntry, "mp4a", "enca", 0, 0, [][]synthSample{
+		{aac(0x51), aac(0x52), aac(0x53), aac(0x54)},
+	})
+	if len(audio.enc) >= dashHeadProbeBytes || video.sidx.Refs[0].Offset <= dashHeadProbeBytes {
+		t.Fatalf("fixture sizes off: audio %d bytes, video sidx ends at %d", len(audio.enc), video.sidx.Refs[0].Offset)
+	}
+	return video, audio
+}
+
+func newDASHTestCDN(t *testing.T, files map[string][]byte) *httptest.Server {
+	t.Helper()
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeContent(w, r, "x.m4s", time.Time{}, bytes.NewReader(data))
+	}))
+	t.Cleanup(cdn.Close)
+	return cdn
+}
+
+func registerTestDASH(t *testing.T, cdn *httptest.Server, src *DASHSource) string {
+	t.Helper()
+	proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
+	u, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{Client: cdn.Client(), DASH: src}, true)
+	if err != nil {
+		t.Fatalf("registerOptions: %v", err)
+	}
+	t.Cleanup(release)
+	return strings.TrimSuffix(u, "stream.m3u8")
+}
+
+func httpGetRange(t *testing.T, u, rng string) (int, []byte) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, u, nil)
+	if rng != "" {
+		req.Header.Set("Range", "bytes="+rng)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s (%s): %v", u, rng, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s (%s): %v", u, rng, err)
+	}
+	return resp.StatusCode, body
+}
+
+// hlsByteRanges returns the #EXT-X-MAP range and the media segment ranges of
+// an fMP4 media playlist as [offset, length] pairs.
+func hlsByteRanges(t *testing.T, m3u8 string) (initRange [2]int64, segs [][2]int64) {
+	t.Helper()
+	parse := func(s string) [2]int64 {
+		n, off, _ := strings.Cut(strings.Trim(s, `"`), "@")
+		ni, err1 := strconv.ParseInt(n, 10, 64)
+		oi, err2 := strconv.ParseInt(off, 10, 64)
+		if err1 != nil || err2 != nil {
+			t.Fatalf("bad BYTERANGE %q", s)
+		}
+		return [2]int64{oi, ni}
+	}
+	for _, line := range strings.Split(m3u8, "\n") {
+		if _, v, ok := strings.Cut(line, `BYTERANGE=`); ok && strings.HasPrefix(line, "#EXT-X-MAP") {
+			initRange = parse(v)
+		} else if v, ok := strings.CutPrefix(line, "#EXT-X-BYTERANGE:"); ok {
+			segs = append(segs, parse(v))
+		}
+	}
+	return initRange, segs
+}
+
+func TestDASHFindsRangesInShortFile(t *testing.T) {
+	vFile, aFile, vInitR, _, _, _ := buildSynthDASHFiles()
+	cdn := newDASHTestCDN(t, map[string][]byte{"/v.m4s": vFile, "/a.m4s": aFile})
+	base := registerTestDASH(t, cdn, &DASHSource{
+		Video: DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, Codecs: "avc1.64001f"},
+		Audio: &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}},
+	})
+
+	_, m3u8 := httpGetRange(t, base+"video.m3u8", "")
+	initR, segs := hlsByteRanges(t, string(m3u8))
+	_, wantInitEnd, _ := ParseByteRange(vInitR)
+	if initR != [2]int64{0, wantInitEnd + 1} || len(segs) != 2 {
+		t.Fatalf("video.m3u8 init %v segs %v:\n%s", initR, segs, m3u8)
+	}
+	for _, r := range append([][2]int64{initR}, segs...) {
+		rng := fmt.Sprintf("%d-%d", r[0], r[0]+r[1]-1)
+		if code, body := httpGetRange(t, base+"video.m4s", rng); code != http.StatusPartialContent || !bytes.Equal(body, vFile[r[0]:r[0]+r[1]]) {
+			t.Fatalf("video.m4s %s: status %d, %d bytes differ from upstream", rng, code, len(body))
+		}
+	}
+	_, master := httpGetRange(t, base+"stream.m3u8", "")
+	if !strings.Contains(string(master), `CODECS="avc1.64001f,mp4a.40.2"`) {
+		t.Fatalf("master playlist CODECS:\n%s", master)
+	}
+}
+
+func TestDASHRejectsBadDecryptKey(t *testing.T) {
+	cdn := newDASHTestCDN(t, nil)
+	proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
+	for _, src := range []*DASHSource{
+		{Video: DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, DecryptKey: make([]byte, 15)}},
+		{Video: DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}}, Audio: &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}, DecryptKey: make([]byte, 32)}},
+	} {
+		_, _, err := proxy.registerOptions(context.Background(), "", StreamOptions{Client: cdn.Client(), DASH: src}, true)
+		if err == nil || !strings.Contains(err.Error(), "16 bytes") {
+			t.Fatalf("registerOptions with bad key: err = %v", err)
+		}
+	}
+}
+
+func TestDASHDecryptsCENCTracks(t *testing.T) {
+	key := []byte("0123456789abcdef")
+	video, audio := buildHongguoLikeDASH(t, key)
+	cdn := newDASHTestCDN(t, map[string][]byte{"/v.m4s": video.enc, "/a.m4s": audio.enc})
+	src := func(forceTS bool) *DASHSource {
+		return &DASHSource{
+			Video:       DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, Codecs: "bytevc1", DecryptKey: key, Width: 1920, Height: 1080},
+			Audio:       &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}, DecryptKey: key},
+			ForceMPEGTS: forceTS,
+		}
+	}
+
+	t.Run("HLSv7_fMP4", func(t *testing.T) {
+		base := registerTestDASH(t, cdn, src(false))
+		_, master := httpGetRange(t, base+"stream.m3u8", "")
+		if !strings.Contains(string(master), `CODECS="hvc1.1.6.L120.90,mp4a.40.2"`) {
+			t.Fatalf("master playlist CODECS:\n%s", master)
+		}
+		for _, tr := range []struct {
+			name string
+			file cencDASHFile
+		}{{"video", video}, {"audio", audio}} {
+			_, m3u8 := httpGetRange(t, base+tr.name+".m3u8", "")
+			initR, segs := hlsByteRanges(t, string(m3u8))
+			if len(segs) != len(tr.file.sidx.Refs) {
+				t.Fatalf("%s.m3u8 has %d segments, want %d", tr.name, len(segs), len(tr.file.sidx.Refs))
+			}
+			_, init := httpGetRange(t, base+tr.name+".m4s", fmt.Sprintf("%d-%d", initR[0], initR[0]+initR[1]-1))
+			if bytes.Contains(init, []byte("sinf")) || bytes.Contains(init, []byte("enc")) || !bytes.Contains(init, []byte("free")) {
+				t.Fatalf("%s init still carries encryption boxes", tr.name)
+			}
+			want := tr.file.clear
+			check := func(s, e int64) {
+				t.Helper()
+				code, body := httpGetRange(t, base+tr.name+".m4s", fmt.Sprintf("%d-%d", s, e))
+				if code != http.StatusPartialContent || !bytes.Equal(body, want[s:e+1]) {
+					t.Fatalf("%s.m4s %d-%d: status %d, body differs from clear file", tr.name, s, e, code)
+				}
+			}
+			check(initR[0], initR[0]+initR[1]-1)
+			for _, sg := range segs {
+				check(sg[0], sg[0]+sg[1]-1)
+			}
+			last := segs[len(segs)-1]
+			check(last[0]+37, last[0]+last[1]-11) // starts and ends inside a subsegment
+			check(0, int64(len(want))-1)          // spans head, sidx and every subsegment
+			if code, body := httpGetRange(t, base+tr.name+".m4s", ""); code != http.StatusOK || !bytes.Equal(body, want) {
+				t.Fatalf("%s.m4s without Range: status %d, body differs from clear file", tr.name, code)
+			}
+		}
+	})
+
+	t.Run("MPEGTS_HLS", func(t *testing.T) {
+		base := registerTestDASH(t, cdn, src(true))
+		_, m3u8 := httpGetRange(t, base+"stream.m3u8", "")
+		if !strings.Contains(string(m3u8), "seg_1.ts") {
+			t.Fatalf("TS playlist:\n%s", m3u8)
+		}
+		var vES, aES []byte
+		for _, seg := range []string{"seg_0.ts", "seg_1.ts"} {
+			code, ts := httpGetRange(t, base+seg, "")
+			if code != http.StatusOK || len(ts) == 0 || len(ts)%tsPacketSize != 0 {
+				t.Fatalf("%s: status %d, %d bytes", seg, code, len(ts))
+			}
+			vES = append(vES, tsPIDPayload(t, ts, tsPIDVideo)...)
+			aES = append(aES, tsPIDPayload(t, ts, tsPIDAudio)...)
+		}
+		for i, s := range video.samples {
+			if !bytes.Contains(vES, s[4:]) { // TS carries the NAL without its length prefix
+				t.Fatalf("video sample %d not found decrypted in the TS video stream", i)
+			}
+		}
+		for i, s := range audio.samples {
+			if !bytes.Contains(aES, s) {
+				t.Fatalf("audio sample %d not found decrypted in the TS audio stream", i)
+			}
+		}
+	})
+}
+
+// tsPIDPayload concatenates the payloads of every TS packet on pid.
+func tsPIDPayload(t *testing.T, ts []byte, pid uint16) []byte {
+	t.Helper()
+	var out []byte
+	for off := 0; off+tsPacketSize <= len(ts); off += tsPacketSize {
+		pkt := ts[off : off+tsPacketSize]
+		if pkt[0] != 0x47 {
+			t.Fatalf("missing TS sync byte at %d", off)
+		}
+		if uint16(pkt[1]&0x1F)<<8|uint16(pkt[2]) != pid || pkt[3]&0x10 == 0 {
+			continue
+		}
+		start := 4
+		if pkt[3]&0x20 != 0 {
+			start += 1 + int(pkt[4])
+		}
+		if start < tsPacketSize {
+			out = append(out, pkt[start:]...)
+		}
+	}
+	return out
 }

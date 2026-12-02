@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"douyin/internal/media"
 )
 
 const (
@@ -826,6 +829,8 @@ func (c *Client) PlayURL(ctx context.Context, bvid string, cid int64, qn int) (P
 		"fnval": fnval,
 		"fnver": "0",
 		"fourk": "1",
+		// asks for volume (measured_i, measured_tp), which is null without it
+		"voice_balance": "1",
 	}
 	data, _, err := c.getAPI(ctx, "/x/player/wbi/playurl", params, true, ref)
 	if err != nil {
@@ -919,6 +924,10 @@ func (c *Client) parsePlayURLPayload(data json.RawMessage, bvid string, cid int6
 			Video    []rawDashItem `json:"video"`
 			Audio    []rawDashItem `json:"audio"`
 		} `json:"dash"`
+		Volume *struct {
+			MeasuredI  *float64 `json:"measured_i"`  // integrated LUFS
+			MeasuredTP *float64 `json:"measured_tp"` // true peak in dBTP
+		} `json:"volume"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return Playback{}, err
@@ -935,6 +944,13 @@ func (c *Client) parsePlayURLPayload(data json.RawMessage, bvid string, cid int6
 		QualityLabel: QualityLabel(payload.Quality),
 		Duration:     time.Duration(payload.Timelength) * time.Millisecond,
 		MediaHeaders: headers,
+	}
+	if v := payload.Volume; v != nil && v.MeasuredI != nil {
+		var peak float64
+		if tp := v.MeasuredTP; tp != nil && *tp >= -60 && *tp <= 6 {
+			peak = math.Pow(10, *tp/20)
+		}
+		pb.Loudness = media.NewLoudnessMeta(*v.MeasuredI, peak)
 	}
 
 	isVIP := c.CurrentAccount().IsVIP()

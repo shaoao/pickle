@@ -2,6 +2,7 @@ package dy
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -49,5 +50,32 @@ func TestVideosKeepPinOrder(t *testing.T) {
 	vs := videos(list.List)
 	if len(vs) != 2 || vs[0].ID != "pinned" || !vs[0].Pinned || vs[1].ID != "newer" || vs[1].Pinned {
 		t.Fatalf("videos: %+v", vs)
+	}
+}
+
+func TestCommentSearchLinks(t *testing.T) {
+	var raw comment
+	if err := json.Unmarshal([]byte(`{
+		"text":"🧈哈哈突然看到麟西老师 和 荒野求生 还有@某人",
+		"text_extra":[
+			{"start":8,"end":12,"type":5,"search_text":"麟西老师","search_query_id":"7302383326608905482"},
+			{"start":15,"end":19,"type":5,"search_query_id":"6747715638069826823"},
+			{"start":22,"end":25,"type":0,"search_query_id":"1"},
+			{"start":2,"end":4,"type":5}
+		]
+	}`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	cm := raw.comment()
+	var got []string
+	for _, l := range cm.Links {
+		got = append(got, fmt.Sprintf("%d:%s→%s", l.Kind, cm.Text[l.Start:l.End], l.Target))
+	}
+	want := []string{
+		fmt.Sprintf("%d:麟西老师→麟西老师", CommentSearch),
+		fmt.Sprintf("%d:荒野求生→荒野求生", CommentSearch),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("links %q, want %q", got, want)
 	}
 }

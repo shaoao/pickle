@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"douyin/internal/media"
 	"douyin/internal/sign"
 )
 
@@ -92,8 +93,9 @@ type Video struct {
 
 	Liked, Saved bool // whether the user logged in has liked it and saved it (收藏)
 
-	Qualities []Quality       // the definitions to choose from, finest first; PlayURL is Douyin's 智能 pick
-	Subtitles []SubtitleTrack // optional WebVTT caption tracks (e.g. TikTok subtitleInfos)
+	Qualities []Quality          // the definitions to choose from, finest first; PlayURL is Douyin's 智能 pick
+	Subtitles []SubtitleTrack    // optional WebVTT caption tracks (e.g. TikTok subtitleInfos)
+	Loudness  media.LoudnessMeta // the integrated loudness and peak the service measured, if it gave them
 }
 
 // SubtitleTrack describes one WebVTT caption track attached to a video.

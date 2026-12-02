@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"io"
+	"math"
 	"strings"
 	"structs"
 	"sync"
@@ -35,6 +36,18 @@ type Live struct {
 	speed    float32
 	seekDone *atomic.Bool
 	frame    *image.RGBA
+
+	// Loudness levelling (loudness_darwin.go): the tap on a progressive
+	// stream's audio, or the leveler on the player's volume until it runs.
+	userVol     float64
+	normEnabled bool
+	meta        LoudnessMeta
+	leveler     *ScalarLeveler
+	hls         bool      // AVPlayer runs no tap on it
+	tap         *tapState // nil until the item is ready
+	tapDone     bool      // tap attached, or never will be
+	tapApplied  bool      // the volume last set counted the tap as levelling
+	lastObs     time.Time // when the leveler last observed a segment; zero before the first
 }
 
 var (
@@ -103,8 +116,14 @@ func openStreamOptions(ctx context.Context, url string, opts StreamOptions, vod,
 	ext := urlExt(url, "")
 	needsProxy := isHTTP && (ext == ".m3u8" || ext == ".mpd" || ext == ".mkv" || ext == ".webm")
 	if len(opts.DecryptKey) == 0 && opts.Client == nil && opts.DASH == nil && opts.SABR == nil && !opts.FilterAds && !needsProxy { // AVFoundation fetches it itself
-		return openStream(url, opts.Headers, vod, pixels)
+		l, err := openStream(url, opts.Headers, vod, pixels)
+		if err == nil {
+			l.setLoudness(opts, ext == ".m3u8")
+		}
+		return l, err
 	}
+	probe := &segmentProbe{}
+	opts.onSegmentAudio = probe.feed
 	proxyURL, release, err := localProxy.registerOptions(ctx, url, opts, vod)
 	if err != nil {
 		return nil, err
@@ -115,6 +134,8 @@ func openStreamOptions(ctx context.Context, url string, opts StreamOptions, vod,
 		return nil, err
 	}
 	l.release = release
+	l.setLoudness(opts, urlExt(proxyURL, "") == ".m3u8")
+	probe.attach(l)
 	return l, nil
 }
 
@@ -124,7 +145,11 @@ func openStream(url string, headers map[string]string, vod, pixels bool) (*Live,
 	if err != nil {
 		return nil, err
 	}
-	return openAsset(asset, vod, pixels)
+	l, err := openAsset(asset, vod, pixels)
+	if err == nil {
+		l.hls = urlExt(url, "") == ".m3u8"
+	}
+	return l, err
 }
 
 func videoAsset(url string, headers map[string]string) (objc.ID, error) {
@@ -150,7 +175,7 @@ func videoAsset(url string, headers map[string]string) (objc.ID, error) {
 
 func openAsset(asset objc.ID, vod, pixels bool) (*Live, error) {
 	liveOnce.Do(liveInit)
-	l := &Live{vod: vod, speed: 1}
+	l := &Live{vod: vod, speed: 1, userVol: 1, leveler: NewScalarLeveler(LoudnessMeta{})}
 	l.item = objc.ID(clsPlayerItem).Send(sel("playerItemWithAsset:"), asset)
 	if pixels {
 		l.out = newPixelOutput()
@@ -271,12 +296,112 @@ func (l *Live) SetMuted(m bool) {
 
 // SetVolume sets the stream's sound, from 0 to 1.
 func (l *Live) SetVolume(v float64) {
+	if math.IsNaN(v) {
+		return
+	}
 	defer autorelease()()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.userVol = clamp(v, 0, 1)
 	if !l.closed {
-		l.player.Send(sel("setVolume:"), float32(v))
+		l.applyVolumeLocked()
 	}
+}
+
+// SetLoudnessNorm turns loudness levelling on or off.
+func (l *Live) SetLoudnessNorm(enabled bool) {
+	defer autorelease()()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.normEnabled = enabled
+	if l.tap != nil {
+		l.tap.enabled.Store(enabled)
+	}
+	if !l.closed {
+		l.levelLocked()
+		l.applyVolumeLocked()
+	}
+}
+
+// SetLoudnessMeta adopts the stream's loudness learnt after it opened. A tap
+// already running starts from it the next time AVPlayer prepares it.
+func (l *Live) SetLoudnessMeta(meta LoudnessMeta) {
+	defer autorelease()()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.meta = meta
+	l.leveler.SetMeta(meta)
+	if l.tap != nil {
+		l.tap.meta.Store(&meta)
+	}
+	if !l.closed {
+		l.applyVolumeLocked()
+	}
+}
+
+// setLoudness takes opts' levelling for a Live just opened.
+func (l *Live) setLoudness(opts StreamOptions, hls bool) {
+	defer autorelease()()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.hls = hls
+	l.normEnabled = opts.LoudnessNorm
+	l.meta = opts.Loudness
+	l.leveler.Reset(opts.Loudness)
+	if l.normEnabled {
+		l.levelLocked()
+		l.applyVolumeLocked()
+	}
+}
+
+// applyVolumeLocked hands AVPlayer the user's volume, levelled by the
+// leveler unless the tap levels the audio itself.
+func (l *Live) applyVolumeLocked() {
+	l.tapApplied = l.tap != nil && l.tap.active.Load()
+	l.player.Send(sel("setVolume:"), float32(l.leveler.EffectiveVolume(l.userVol, l.normEnabled && !l.tapApplied)))
+}
+
+// levelLocked attaches the tap once the item is ready, and gives the user's
+// volume back to the player once the tap has audio.
+func (l *Live) levelLocked() {
+	if !l.normEnabled {
+		return
+	}
+	if !l.tapDone && !l.hls {
+		l.tap, l.tapDone = attachLoudnessTap(l.item, l.meta, l.normEnabled)
+	}
+	if l.tap != nil && l.tap.active.Load() != l.tapApplied {
+		l.applyVolumeLocked()
+	}
+}
+
+// observeSegmentAudio levels an HLS stream by the loudness of a segment the
+// proxy sampled, while nothing better is known.
+func (l *Live) observeSegmentAudio(data []byte, kind string) {
+	l.mu.Lock()
+	want := !l.closed && l.normEnabled && !l.meta.Valid && (l.tap == nil || !l.tap.active.Load())
+	l.mu.Unlock()
+	if !want {
+		return
+	}
+	lufs, ok := segmentLoudness(data, kind)
+	if !ok {
+		return
+	}
+	defer autorelease()()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || l.meta.Valid {
+		return
+	}
+	now := time.Now()
+	if l.lastObs.IsZero() { // the first measurement replaces the headroom's guess
+		l.leveler.Reset(NewLoudnessMeta(lufs, 0))
+	} else {
+		l.leveler.ObserveLUFS(lufs, min(now.Sub(l.lastObs), 4*time.Second))
+	}
+	l.lastObs = now
+	l.applyVolumeLocked()
 }
 
 // Frame returns the picture due now, or no image when none is due yet.
@@ -314,6 +439,7 @@ func (l *Live) poll(deadline *time.Time) (ui.VideoFrame, error, bool) {
 	if l.closed {
 		return ui.VideoFrame{}, io.EOF, true
 	}
+	l.levelLocked()
 	status := objc.Send[int](l.item, sel("status"))
 	if status == 2 { // failed
 		return ui.VideoFrame{}, itemError(l.item), true
@@ -376,7 +502,20 @@ func (l *Live) WaitReady() (int, int, error) {
 // Player returns nil on macOS, where Live presents through AVPlayerLayer or
 // AVPlayerItemVideoOutput rather than mygo/ui/video.
 func (l *Live) Player() *ui.VideoPlayer { return nil }
-func (l *Live) Sync()                   {}
+func (l *Live) Sync() {
+	l.mu.Lock()
+	need := !l.closed && l.normEnabled && ((!l.tapDone && !l.hls) || (l.tap != nil && l.tap.active.Load() != l.tapApplied))
+	l.mu.Unlock()
+	if !need {
+		return
+	}
+	defer autorelease()()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.closed {
+		l.levelLocked()
+	}
+}
 
 // SetLoop does nothing: AVPlayer's video loops as its streamPlayer rewinds
 // it at the end.
@@ -389,6 +528,7 @@ func (l *Live) ready() (int, int, error) {
 	if l.closed {
 		return 0, 0, io.EOF
 	}
+	l.levelLocked()
 	switch objc.Send[int](l.item, sel("status")) {
 	case 2:
 		return 0, 0, itemError(l.item)
@@ -464,6 +604,10 @@ func (l *Live) Close() error {
 	rel := l.release
 	l.release = nil
 	l.player.Send(sel("pause"))
+	if l.tap != nil {
+		l.tap.enabled.Store(false)
+		l.item.Send(sel("setAudioMix:"), objc.ID(0))
+	}
 	l.item.Send(sel("cancelPendingSeeks"))
 	l.item.Send(sel("asset")).Send(sel("cancelLoading"))
 	l.item.Send(sel("removeOutput:"), l.out)

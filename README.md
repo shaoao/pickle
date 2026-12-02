@@ -20,11 +20,11 @@
 
 **开源原生七合一视频桌面客户端（macOS / Windows）**
 
-**MyDouyin** 是基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的轻量原生桌面软件，在一个窗口内集成 **抖音（MyDouyin）**、**红果短剧（MyHongguo）**、**TikTok（MyTikTok）**、**哔哩哔哩（MyBili）**、**YouTube（MyYouTube）**、**人人视频（MyRenren）** 与 **TVBox 影视（MyTV）** 七种模式，原生支持 **macOS（Apple Silicon）** 与 **Windows 10/11（x64）**。无需 Electron、无需安卓模拟器、无需额外安装 FFmpeg、Node/Deno 或 yt-dlp，打开即可通过系统硬件解码观看六大平台内容，以及你自己添加的 TVBox 订阅、OpenList / WebDAV 网盘与直播源。国内平台直连，海外平台走代理，互不干扰。
+**MyDouyin** 是基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的轻量原生桌面软件，在一个窗口内集成 **抖音（MyDouyin）**、**红果短剧（MyHongguo）**、**TikTok（MyTikTok）**、**哔哩哔哩（MyBili）**、**YouTube（MyYouTube）**、**人人视频（MyRenren）** 与 **TVBox 影视（MyTV）** 七种模式，原生支持 **macOS（Apple Silicon / Intel）** 与 **Windows 10/11（x64）**。无需 Electron、无需安卓模拟器、无需额外安装 FFmpeg、Node/Deno 或 yt-dlp，打开即可通过系统硬件解码观看六大平台内容，以及你自己添加的 TVBox 订阅、OpenList / WebDAV 网盘与直播源。国内平台直连，海外平台走代理，互不干扰。
 
 **简体中文** · [English](README.en.md)
 
-[![最新版本](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) ![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-111111?style=flat-square&logo=apple&logoColor=white) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4?style=flat-square) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
+[![最新版本](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) ![macOS Apple Silicon | Intel](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4?style=flat-square) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/mydouyin)
 
@@ -43,12 +43,12 @@
 
 ## MyDouyin 七模式桌面客户端是什么
 
-**MyDouyin** 是一款运行在 macOS（Apple Silicon）与 Windows 10/11（x64）上的开源原生桌面客户端，把 **抖音**、**红果短剧**、**TikTok**、**哔哩哔哩**、**YouTube**、**人人视频** 与 **TVBox 影视** 收拢进同一个轻量化窗口。界面由 Go 与原生图形框架 [MyGo](https://github.com/egoist/mygo) 直接绘制，视频统一走系统原生硬件解码管线，不常驻 Chromium / Electron，也不需要安卓模拟器或外部脚本工具链。
+**MyDouyin** 是一款运行在 macOS（Apple Silicon / Intel）与 Windows 10/11（x64）上的开源原生桌面客户端，把 **抖音**、**红果短剧**、**TikTok**、**哔哩哔哩**、**YouTube**、**人人视频** 与 **TVBox 影视** 收拢进同一个轻量化窗口。界面由 Go 与原生图形框架 [MyGo](https://github.com/egoist/mygo) 直接绘制，视频统一走系统原生硬件解码管线，不常驻 Chromium / Electron，也不需要安卓模拟器或外部脚本工具链。
 
 | 属性 | 说明 |
 | --- | --- |
 | **七模式一体** | `MyDouyin`（`⌘1`）、`MyHongguo`（`⌘2`）、`MyTikTok`（`⌘3`）、`MyBili`（`⌘4`）、`MyYouTube`（`⌘5`）、`MyRenren`（`⌘6`）、`MyTV`（`⌘7`），单窗秒切且状态互不干扰 |
-| **支持系统** | macOS（Apple Silicon / arm64）、Windows 10 / 11（x64） |
+| **支持系统** | macOS 13 及以上（Apple Silicon / arm64 与 Intel / x86_64）、Windows 10 / 11（x64） |
 | **视频解码与流媒体** | macOS 原生 AVFoundation（零写盘硬解）；Windows 原生 Media Foundation + D3D11 GPU 纹理（无需 FFmpeg）；内置红果流式 CENC 解密、B 站 DASH→HLS 本地桥接、YouTube 纯 Go SABR 自适应流解析（无需 Node/Deno/yt-dlp）、人人视频阿里云 CDN 优先自动容灾，以及 MyTV 的 MKV / TS 纯 Go 转封装与 m3u8 插播广告过滤 |
 | **字幕与弹幕** | TikTok WebVTT 多语言字幕自动译中、YouTube 中英双语字幕与章节跳转、B 站长视频分段弹幕与 AI 字幕、抖音/红果实时弹幕，人人视频全部/精选弹幕列表与时间点跳转，以及 MyTV 网盘同名 SRT / ASS 字幕与在线字幕搜索 |
 | **网络代理隔离** | 海外网络代理由 TikTok、YouTube 与 MyTV 共用（TikTok 与 YouTube 留空时自动跟随系统代理，也可手动填 `http://` / `socks5://`）；MyTV 的视频流先直连、连不上才走代理，局域网与 Tailscale 地址始终直连；抖音、红果短剧、B 站与人人视频保持直连，互不冲突 |
@@ -211,9 +211,9 @@ MyTV 自己不带影片。第一次进入时，在「片源管理」里添加订
 
 ## 如何在 macOS 与 Windows 上安装与更新
 
-### macOS（Apple Silicon）安装步骤
+### macOS（Apple Silicon / Intel）安装步骤
 
-1. 直接下载最新安装包（Cloudflare 加速源 `https://dl.imclawd.tech/mydouyin/`，或前往 [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest)），获取 `mydouyin-<版本>-arm64.dmg`。
+1. 直接下载最新安装包（Cloudflare 加速源 `https://dl.imclawd.tech/mydouyin/`，或前往 [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest)），获取对应芯片的安装包：Apple Silicon（M 系列）选 `mydouyin-<版本>-arm64.dmg`，Intel 芯片选 `mydouyin-<版本>-amd64.dmg`（需要 macOS 13 Ventura 及以上）。不确定的话，点左上角苹果菜单 →「关于本机」，「芯片」一栏写 Apple M 开头的是 Apple Silicon，「处理器」一栏写 Intel 的是 Intel。
 2. 双击打开 `.dmg`，将 **MyDouyin.app** 拖入「应用程序（Applications）」目录。
 3. 首次打开若因应用未做 Apple 官方公证被系统拦截，在「系统设置 › 隐私与安全性」底部点击「仍要打开」，或在终端执行：
 
@@ -262,7 +262,7 @@ go run .
 go test ./...
 ```
 
-- **macOS 构建跨平台发布包（默认同时输出 `darwin/arm64` 与 `windows/amd64`）**：运行 `./scripts/build-release.sh`。脚本从干净 Git 快照构建，`build.noindex/release-*` 默认仅保留最新 1 份，上传后可执行 `./scripts/build-release.sh --prune-only --keep 0` 释放磁盘空间。
+- **macOS 构建跨平台发布包（默认同时输出 `darwin/arm64`、`darwin/amd64` 与 `windows/amd64`）**：运行 `./scripts/build-release.sh`。脚本从干净 Git 快照构建，`build.noindex/release-*` 默认仅保留最新 1 份，上传后可执行 `./scripts/build-release.sh --prune-only --keep 0` 释放磁盘空间。
 - **一键双发到 Cloudflare R2 更新源与 GitHub Releases**：运行 `./scripts/publish-release.sh`（复用本机 `wrangler` 与 `gh`，自动先传大文件再传 `no-cache` 清单；如需只发 R2 可加 `--r2-only`）。
 - **Windows 本地构建（PowerShell 7）**：运行 `./scripts/build-windows.ps1`，默认同样自动清理旧产物并仅保留最新 1 份。
 
@@ -270,7 +270,7 @@ go test ./...
 
 ### 红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？
 
-MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 macOS（Apple Silicon）和 Windows 10/11（x64）上，不需要安装安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 `⌘2` / `Ctrl+2` 即可进入红果短剧模式，支持双星引力场、发现、榜单、分类、上新、搜索、剧集详情、弹幕、评论与断点续播。
+MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 macOS（Apple Silicon / Intel）和 Windows 10/11（x64）上，不需要安装安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 `⌘2` / `Ctrl+2` 即可进入红果短剧模式，支持双星引力场、发现、榜单、分类、上新、搜索、剧集详情、弹幕、评论与断点续播。
 
 ### 如何让所有视频默认以 2 倍速播放？
 
@@ -301,6 +301,10 @@ MyDouyin 内置了完整的 **MyHongguo 红果短剧模式**，原生运行在 m
 不会影响。进入 **MyTikTok**（`⌘3` / `Ctrl+3`）或 **MyYouTube**（`⌘5` / `Ctrl+5`）后，海外请求、媒体拉流与字幕翻译默认自动识别系统代理（macOS 读网络代理设置、Windows 读 Internet 选项，代理开关会在 5 秒内自动跟进）。如需单独指定，可在「设置 → 海外网络代理（TikTok / YouTube 共用）」填写 `http://` 或 `socks5://` 代理地址。该代理**只给 TikTok、YouTube 与 MyTV 使用**，抖音、红果短剧、B 站与人人视频仍按直连链路访问。
 
 MyTV 用这个代理访问订阅和站点接口；视频流先直连，国内 CDN 不会因为走了海外代理被拒，直连失败才改走代理并记住该域名 30 分钟。局域网、`.local` 与 Tailscale（`100.64.0.0/10`）地址始终直连，NAS 上的网盘不受代理影响。
+
+MyTV 的海外代理留空时，订阅和站点接口保持直连；只有 TMDB（片单与海报）会自动跟随系统代理，不用再手动填写也能通过 TMDB 密钥测试。
+
+如果用 Clash 一类的分流工具，请把字节跳动的域名整个设为直连，不要只直连 `GEOSITE,douyin`。抖音的验证码和登录页会用到 `zijieapi.com`、`bytedance.com`、`byteimg.com` 等公共域名，这些域名走海外节点时，同一个会话会同时出现国内和海外 IP，验证码会报「网络环境较差 [5014]」。推荐的规则顺序是 `GEOSITE,tiktok,PROXY` → `GEOSITE,bytedance,DIRECT` → `GEOSITE,cn,DIRECT`。`bytedance` 列表里也包含 tiktok.com，所以 tiktok 那条要放在前面。
 
 ### MyTV 自带片源吗？alist-tvbox 的 PG 订阅能用吗？
 

@@ -1,4 +1,4 @@
-package media
+package media_test
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"douyin/internal/bili"
+	"douyin/internal/media"
 )
 
 // TestLiveBiliDASHPlayback proves BOTH cross-platform zero-FFmpeg DASH bridges
@@ -52,8 +53,8 @@ func TestLiveBiliDASHPlayback(t *testing.T) {
 		{name: "Windows_MPEGTS_HLS", forceTS: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &DASHSource{
-				Video: DASHTrack{
+			src := &media.DASHSource{
+				Video: media.DASHTrack{
 					URLs:       pb.DASH.Video.URLs,
 					InitRange:  pb.DASH.Video.InitRange,
 					IndexRange: pb.DASH.Video.IndexRange,
@@ -67,7 +68,7 @@ func TestLiveBiliDASHPlayback(t *testing.T) {
 				ForceMPEGTS: tc.forceTS,
 			}
 			if pb.DASH.Audio != nil {
-				src.Audio = &DASHTrack{
+				src.Audio = &media.DASHTrack{
 					URLs:       pb.DASH.Audio.URLs,
 					InitRange:  pb.DASH.Audio.InitRange,
 					IndexRange: pb.DASH.Audio.IndexRange,
@@ -75,7 +76,7 @@ func TestLiveBiliDASHPlayback(t *testing.T) {
 					Codecs:     pb.DASH.Audio.Codecs,
 				}
 			}
-			live, err := OpenVideoWithOptions(ctx, pb.URL, StreamOptions{
+			live, err := media.OpenVideoWithOptions(ctx, pb.URL, media.StreamOptions{
 				Headers: pb.MediaHeaders,
 				Client:  c.MediaClient(),
 				DASH:    src,
@@ -129,7 +130,7 @@ func TestLiveBiliLiveHLS(t *testing.T) {
 	}
 	t.Logf("Opening live room %d: %s", pb.RoomID, pb.URLs[0])
 	t0 := time.Now()
-	live, err := OpenNativeWithOptions(ctx, pb.URLs[0], StreamOptions{
+	live, err := media.OpenNativeWithOptions(ctx, pb.URLs[0], media.StreamOptions{
 		Headers: pb.MediaHeaders,
 		Client:  c.MediaClient(),
 	}, false)
@@ -159,8 +160,8 @@ func TestLivePGCFanren(t *testing.T) {
 	t.Logf("PGCPlayURL: qn=%d dash=%v video=%s (%s / %s) audio=%v",
 		pb.Quality, pb.DASH != nil, pb.DASH.Video.Codecs, pb.DASH.Video.InitRange, pb.DASH.Video.IndexRange, pb.DASH.Audio != nil)
 
-	src := &DASHSource{
-		Video: DASHTrack{
+	src := &media.DASHSource{
+		Video: media.DASHTrack{
 			URLs: pb.DASH.Video.URLs, InitRange: pb.DASH.Video.InitRange, IndexRange: pb.DASH.Video.IndexRange,
 			Bandwidth: pb.DASH.Video.Bandwidth, Codecs: pb.DASH.Video.Codecs,
 			Width: pb.DASH.Video.Width, Height: pb.DASH.Video.Height, FrameRate: pb.DASH.Video.FrameRate,
@@ -168,12 +169,12 @@ func TestLivePGCFanren(t *testing.T) {
 		Duration: pb.Duration,
 	}
 	if pb.DASH.Audio != nil {
-		src.Audio = &DASHTrack{
+		src.Audio = &media.DASHTrack{
 			URLs: pb.DASH.Audio.URLs, InitRange: pb.DASH.Audio.InitRange, IndexRange: pb.DASH.Audio.IndexRange,
 			Bandwidth: pb.DASH.Audio.Bandwidth, Codecs: pb.DASH.Audio.Codecs,
 		}
 	}
-	live, err := OpenNativeWithOptions(ctx, pb.URL, StreamOptions{
+	live, err := media.OpenNativeWithOptions(ctx, pb.URL, media.StreamOptions{
 		Headers: pb.MediaHeaders,
 		Client:  c.MediaClient(),
 		DASH:    src,
@@ -247,17 +248,17 @@ func TestLivePGCFanrenCodecs(t *testing.T) {
 	a0 := env.Result.VideoInfo.Dash.Audio[0]
 	for _, v := range env.Result.VideoInfo.Dash.Video[:3] {
 		t.Run("Native_"+v.Codecs, func(t *testing.T) {
-			src := &DASHSource{
-				Video: DASHTrack{
+			src := &media.DASHSource{
+				Video: media.DASHTrack{
 					URLs: bili.OrderMediaURLs(v.BaseURL, v.BackupURL), InitRange: v.SegmentBase.Init, IndexRange: v.SegmentBase.Index,
 					Bandwidth: v.Bandwidth, Codecs: v.Codecs, Width: v.Width, Height: v.Height, FrameRate: v.FrameRate,
 				},
-				Audio: &DASHTrack{
+				Audio: &media.DASHTrack{
 					URLs: bili.OrderMediaURLs(a0.BaseURL, a0.BackupURL), InitRange: a0.SegmentBase.Init, IndexRange: a0.SegmentBase.Index,
 					Bandwidth: a0.Bandwidth, Codecs: a0.Codecs,
 				},
 			}
-			live, err := OpenNativeWithOptions(ctx, "", StreamOptions{
+			live, err := media.OpenNativeWithOptions(ctx, "", media.StreamOptions{
 				Headers: map[string]string{"User-Agent": bili.DefaultUA, "Referer": "https://www.bilibili.com/bangumi/play/ep733316"},
 				Client:  c.MediaClient(),
 				DASH:    src,

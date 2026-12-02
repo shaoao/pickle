@@ -47,7 +47,12 @@ func (f *fakeHGService) ShortFilter(context.Context, string, map[string]string, 
 func (f *fakeHGService) NewReleases(context.Context, string, string) (hg.NewReleasePage, error) {
 	return hg.NewReleasePage{}, nil
 }
-func (f *fakeHGService) GetSeries(context.Context, string) (hg.Series, error) { return hg.Series{}, nil }
+func (f *fakeHGService) GetSeries(context.Context, string) (hg.Series, error) {
+	return hg.Series{}, nil
+}
+func (f *fakeHGService) GetSeriesBatch(context.Context, []string) ([]hg.Series, error) {
+	return nil, nil
+}
 func (f *fakeHGService) ListEpisodes(context.Context, string) ([]hg.Episode, error) {
 	return nil, nil
 }

@@ -13,7 +13,7 @@
     } catch (_) {}
   </script>
   <title>MyDouyin — 抖音、红果短剧、TikTok、B站、YouTube、人人视频 &amp; TVBox 七合一原生桌面客户端（macOS / Windows）</title>
-  <meta name="description" content="MyDouyin 是开源原生七合一视频桌面客户端，支持 macOS（Apple Silicon）与 Windows 10/11。在一个轻量窗口内集成抖音（MyDouyin）、红果短剧（MyHongguo）、TikTok（MyTikTok）、哔哩哔哩（MyBili）、YouTube（MyYouTube）、人人视频（MyRenren）与 TVBox 影视（MyTV），无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp，国内平台直连、海外平台走代理。">
+  <meta name="description" content="MyDouyin 是开源原生七合一视频桌面客户端，支持 macOS（Apple Silicon / Intel）与 Windows 10/11。在一个轻量窗口内集成抖音（MyDouyin）、红果短剧（MyHongguo）、TikTok（MyTikTok）、哔哩哔哩（MyBili）、YouTube（MyYouTube）、人人视频（MyRenren）与 TVBox 影视（MyTV），无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp，国内平台直连、海外平台走代理。">
   <meta name="keywords" content="MyDouyin,MyHongguo,MyTikTok,MyBili,MyYouTube,MyRenren,MyTV,抖音电脑版,红果短剧电脑版,不用安卓模拟器看红果短剧,TikTok桌面客户端,B站电脑客户端,YouTube桌面客户端,人人视频电脑版,人人视频桌面客户端,TVBox电脑版,TVBox桌面客户端,alist-tvbox,双语字幕,Mac抖音客户端,原生视频桌面端">
   <meta name="theme-color" content="#f6f7fb">
   <link rel="canonical" href="https://mydouyin.pages.dev/">
@@ -24,7 +24,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="MyDouyin">
   <meta property="og:title" content="MyDouyin — 抖音、红果短剧、TikTok、B站、YouTube、人人视频 &amp; TVBox 七合一原生桌面客户端">
-  <meta property="og:description" content="一个轻量原生桌面窗口搞定六大视频平台和 TVBox 订阅：抖音、红果短剧、TikTok、B站、YouTube、人人视频与 MyTV。无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp，支持 macOS Apple Silicon 与 Windows 10/11。">
+  <meta property="og:description" content="一个轻量原生桌面窗口搞定六大视频平台和 TVBox 订阅：抖音、红果短剧、TikTok、B站、YouTube、人人视频与 MyTV。无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp，支持 macOS（Apple Silicon 与 Intel）与 Windows 10/11。">
   <meta property="og:url" content="https://mydouyin.pages.dev/">
   <meta property="og:image" content="https://mydouyin.pages.dev/screenshots/hero.webp">
 
@@ -44,8 +44,8 @@
         "name": "MyDouyin",
         "alternateName": ["MyDouyin", "MyHongguo", "MyTikTok", "MyBili", "MyYouTube", "MyRenren", "MyTV", "TVBox 电脑版", "红果短剧电脑版", "抖音桌面客户端", "B站桌面客户端", "YouTube 桌面客户端", "人人视频电脑版"],
         "applicationCategory": "MultimediaApplication",
-        "operatingSystem": "macOS (Apple Silicon), Windows 10, Windows 11 (x64)",
-        "softwareVersion": "0.2.47",
+        "operatingSystem": "macOS 13+ (Apple Silicon, Intel), Windows 10, Windows 11 (x64)",
+        "softwareVersion": "0.2.57",
         "isAccessibleForFree": true,
         "offers": {
           "@type": "Offer",
@@ -53,7 +53,7 @@
           "priceCurrency": "CNY"
         },
         "url": "https://mydouyin.pages.dev/",
-        "downloadUrl": "https://dl.imclawd.tech/mydouyin/",
+        "downloadUrl": "https://github.com/margbug01/MyDouyin/releases/latest",
         "codeRepository": "https://github.com/margbug01/MyDouyin",
         "featureList": [
           "单窗口七模式集成：MyDouyin（抖音）、MyHongguo（红果短剧）、MyTikTok（TikTok）、MyBili（哔哩哔哩）、MyYouTube（YouTube）、MyRenren（人人视频）、MyTV（TVBox 影视），⌘1–⌘7 一键秒切",
@@ -72,7 +72,7 @@
           "https://mydouyin.pages.dev/screenshots/hongguo-detail.webp",
           "https://mydouyin.pages.dev/screenshots/hongguo-player.webp"
         ],
-        "description": "MyDouyin 是支持 macOS（Apple Silicon）与 Windows 10/11（x64）的开源原生七合一视频桌面客户端，单窗口集成抖音、红果短剧、TikTok、哔哩哔哩、YouTube、人人视频与 TVBox 影视，原生硬件解码，无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp。"
+        "description": "MyDouyin 是支持 macOS（Apple Silicon / Intel）与 Windows 10/11（x64）的开源原生七合一视频桌面客户端，单窗口集成抖音、红果短剧、TikTok、哔哩哔哩、YouTube、人人视频与 TVBox 影视，原生硬件解码，无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp。"
       },
       {
         "@type": "HowTo",
@@ -82,7 +82,7 @@
           {
             "@type": "HowToStep",
             "name": "下载对应系统安装包",
-            "text": "macOS（Apple Silicon）下载 arm64.dmg 镜像并拖入应用程序；Windows 10/11 下载 setup-amd64.exe 安装程序或免安装绿色包。"
+            "text": "macOS 下载 arm64.dmg（Apple Silicon）或 amd64.dmg（Intel）镜像并拖入应用程序；Windows 10/11 下载 setup-amd64.exe 安装程序或免安装绿色包。"
           },
           {
             "@type": "HowToStep",
@@ -104,7 +104,7 @@
             "name": "红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 Cmd+2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。"
+              "text": "有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon / Intel）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 Cmd+2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。"
             }
           },
           {
@@ -120,7 +120,7 @@
             "name": "不登录账号可以直接使用哪些模式？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "MyHongguo 红果短剧全程免登录匿名使用，追剧收藏与进度保存在本机；MyTV 没有账号体系，只需添加片源；MyDouyin、MyBili、MyYouTube 与 MyRenren 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并播放公开剧集或视频。仅在同步个人推荐、订阅动态、评论互动、点赞收藏、B站 AI 字幕或人人视频高清画质与云端历史收藏时需要分别登录。"
+              "text": "MyHongguo 红果短剧默认免登录匿名使用，追剧收藏与进度保存在本机，也可以扫码登录红果账号，跨设备同步追剧与续播进度；MyTV 没有账号体系，只需添加片源；MyDouyin、MyBili、MyYouTube 与 MyRenren 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并播放公开剧集或视频。仅在同步个人推荐、订阅动态、评论互动、点赞收藏、B站 AI 字幕或人人视频高清画质与云端历史收藏时需要分别登录。"
             }
           },
           {
@@ -1543,8 +1543,8 @@
       <div class="container">
         <a class="release-pill" id="releasePill" href="https://github.com/margbug01/MyDouyin/releases/latest" target="_blank" rel="noopener">
           <span class="pulse-dot"></span>
-          <span class="release-tag" id="releaseTag">v0.2.47</span>
-          <span data-i18n="releaseDesc">开源免费 · 七合一原生桌面端 · macOS（Apple Silicon）&amp; Windows 10/11</span>
+          <span class="release-tag" id="releaseTag">v0.2.57</span>
+          <span data-i18n="releaseDesc">开源免费 · 七合一原生桌面端 · macOS（Apple Silicon / Intel）&amp; Windows 10/11</span>
           <span aria-hidden="true">↗</span>
         </a>
 
@@ -1587,14 +1587,14 @@
         </h1>
 
         <p class="hero-sub" data-i18n="heroSub">
-          MyDouyin 是基于 Go 与 MyGo 构建的开源原生七合一视频桌面端，支持 macOS（Apple Silicon）与 Windows 10/11。无需 Electron、安卓模拟器、FFmpeg、Node 或 yt-dlp，单窗硬解畅看六大平台，以及你自己添加的 TVBox 订阅、网盘与直播源；国内平台直连，海外平台走代理。
+          MyDouyin 是基于 Go 与 MyGo 构建的开源原生七合一视频桌面端，支持 macOS（Apple Silicon / Intel）与 Windows 10/11。无需 Electron、安卓模拟器、FFmpeg、Node 或 yt-dlp，单窗硬解畅看六大平台，以及你自己添加的 TVBox 订阅、网盘与直播源；国内平台直连，海外平台走代理。
         </p>
 
         <div class="hero-ctas">
-          <a class="btn btn-primary" id="primaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.47-arm64.dmg">
+          <a class="btn btn-primary" id="primaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.57-arm64.dmg">
             <span id="primaryDlText" data-i18n="dlMac">免费下载 macOS 版（Apple Silicon）</span>
           </a>
-          <a class="btn btn-secondary" id="secondaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.2.47-amd64.exe">
+          <a class="btn btn-secondary" id="secondaryDl" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.2.57-amd64.exe">
             <span id="secondaryDlText" data-i18n="dlWin">免费下载 Windows 版（x64）</span>
           </a>
           <a class="btn btn-ghost" href="#install" data-i18n="allInstall">安装步骤 ↓</a>
@@ -1711,7 +1711,7 @@
         <div class="section-head reveal">
           <span class="eyebrow">ENTITY OVERVIEW</span>
           <h2 data-i18n="whatTitle">MyDouyin 七模式桌面客户端是什么？</h2>
-          <p data-i18n="whatDesc">MyDouyin 是一款面向 macOS（Apple Silicon）和 Windows 10/11 的开源原生桌面视频软件，把抖音、红果短剧、TikTok、哔哩哔哩、YouTube、人人视频与 TVBox 影视放进同一个轻量化窗口。界面与播放直接调用系统原生能力，不常驻 Chromium / Electron，也不需要安卓模拟器或外部命令行工具。</p>
+          <p data-i18n="whatDesc">MyDouyin 是一款面向 macOS（Apple Silicon / Intel）和 Windows 10/11 的开源原生桌面视频软件，把抖音、红果短剧、TikTok、哔哩哔哩、YouTube、人人视频与 TVBox 影视放进同一个轻量化窗口。界面与播放直接调用系统原生能力，不常驻 Chromium / Electron，也不需要安卓模拟器或外部命令行工具。</p>
         </div>
 
         <dl class="spec-grid reveal">
@@ -1721,7 +1721,7 @@
           </div>
           <div class="spec-item">
             <dt data-i18n="s2k">支持平台</dt>
-            <dd data-i18n="s2v">macOS（Apple Silicon / M 系列）与 Windows 10 / 11（x64）</dd>
+            <dd data-i18n="s2v">macOS（Apple Silicon 与 Intel，macOS 13 及以上）与 Windows 10 / 11（x64）</dd>
           </div>
           <div class="spec-item">
             <dt data-i18n="s3k">原生解码与流媒体</dt>
@@ -2241,24 +2241,31 @@
 
         <div class="install-box reveal">
           <div class="os-tabs" role="tablist" aria-label="选择操作系统">
-            <button type="button" class="os-tab" id="ostab-mac" data-os="mac" role="tab" aria-selected="true">macOS（Apple Silicon）</button>
+            <button type="button" class="os-tab" id="ostab-mac" data-os="mac" role="tab" aria-selected="true">macOS（Apple Silicon / Intel）</button>
             <button type="button" class="os-tab" id="ostab-win" data-os="win" role="tab" aria-selected="false">Windows 10 / 11（x64）</button>
           </div>
 
           <div class="os-pane" data-os-pane="mac" role="tabpanel" aria-labelledby="ostab-mac">
             <div class="os-pane-inner">
               <div class="dl-list">
-                <a class="dl-card" id="dlMacDmg" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.47-arm64.dmg">
+                <a class="dl-card" id="dlMacDmg" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.57-arm64.dmg">
                   <div>
-                    <strong data-i18n="macDmgName">macOS 安装镜像（推荐）</strong>
-                    <span id="macDmgFile">mydouyin-0.2.47-arm64.dmg</span>
+                    <strong data-i18n="macDmgName">macOS 安装镜像（Apple Silicon，推荐）</strong>
+                    <span id="macDmgFile">mydouyin-0.2.57-arm64.dmg</span>
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↓</span>
                 </a>
-                <a class="dl-card" id="dlMacTar" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.47-darwin-arm64.tar.gz">
+                <a class="dl-card" id="dlMacIntel" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.57-amd64.dmg">
+                  <div>
+                    <strong data-i18n="macIntelName">macOS 安装镜像（Intel）</strong>
+                    <span id="macIntelFile">mydouyin-0.2.57-amd64.dmg</span>
+                  </div>
+                  <span class="dl-arrow" aria-hidden="true">↓</span>
+                </a>
+                <a class="dl-card" id="dlMacTar" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.57-darwin-arm64.tar.gz">
                   <div>
                     <strong data-i18n="macTarName">macOS 便携压缩包</strong>
-                    <span id="macTarFile">mydouyin-0.2.47-darwin-arm64.tar.gz</span>
+                    <span id="macTarFile">mydouyin-0.2.57-darwin-arm64.tar.gz</span>
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↓</span>
                 </a>
@@ -2288,17 +2295,17 @@
           <div class="os-pane" data-os-pane="win" role="tabpanel" aria-labelledby="ostab-win" hidden>
             <div class="os-pane-inner">
               <div class="dl-list">
-                <a class="dl-card" id="dlWinExe" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.2.47-amd64.exe">
+                <a class="dl-card" id="dlWinExe" href="https://dl.imclawd.tech/mydouyin/mydouyin-setup-0.2.57-amd64.exe">
                   <div>
                     <strong data-i18n="winExeName">Windows 安装程序（推荐）</strong>
-                    <span id="winExeFile">mydouyin-setup-0.2.47-amd64.exe</span>
+                    <span id="winExeFile">mydouyin-setup-0.2.57-amd64.exe</span>
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↓</span>
                 </a>
-                <a class="dl-card" id="dlWinTar" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.47-windows-amd64.tar.gz">
+                <a class="dl-card" id="dlWinTar" href="https://dl.imclawd.tech/mydouyin/mydouyin-0.2.57-windows-amd64.tar.gz">
                   <div>
                     <strong data-i18n="winTarName">Windows 免安装绿色版</strong>
-                    <span id="winTarFile">mydouyin-0.2.47-windows-amd64.tar.gz</span>
+                    <span id="winTarFile">mydouyin-0.2.57-windows-amd64.tar.gz</span>
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↓</span>
                 </a>
@@ -2339,7 +2346,7 @@
         <div class="faq-grid reveal">
           <details class="faq-item" open>
             <summary data-i18n="q1">红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？</summary>
-            <p data-i18n="a1">有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 ⌘2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。</p>
+            <p data-i18n="a1">有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon / Intel）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 ⌘2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。</p>
           </details>
           <details class="faq-item">
             <summary data-i18n="q2">怎么在抖音、红果短剧、TikTok、B站、YouTube、人人视频和 MyTV 七种模式间切换？</summary>
@@ -2347,7 +2354,7 @@
           </details>
           <details class="faq-item">
             <summary data-i18n="q3">不登录账号可以直接使用哪些模式？</summary>
-            <p data-i18n="a3">MyHongguo 红果短剧全程免登录匿名运行，追剧收藏和断点进度保存在本机；MyTV 没有账号体系，只需添加片源，个别网盘片源需要扫码登录对应网盘；MyDouyin、MyBili、MyYouTube 与 MyRenren 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并直接播放公开视频或剧集；仅在同步个人推荐、订阅、点赞收藏、发评论/弹幕、B站 AI 字幕或人人视频高清画质与云端历史收藏时需要分别登录。</p>
+            <p data-i18n="a3">MyHongguo 红果短剧默认免登录匿名运行，追剧收藏和断点进度保存在本机，也可以扫码登录红果账号，跨设备同步追剧与续播进度；MyTV 没有账号体系，只需添加片源，个别网盘片源需要扫码登录对应网盘；MyDouyin、MyBili、MyYouTube 与 MyRenren 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并直接播放公开视频或剧集；仅在同步个人推荐、订阅、点赞收藏、发评论/弹幕、B站 AI 字幕或人人视频高清画质与云端历史收藏时需要分别登录。</p>
           </details>
           <details class="faq-item">
             <summary data-i18n="q4">MyTikTok 和 MyYouTube 如何配置代理？会影响抖音、红果、B站或人人视频吗？</summary>
@@ -2458,9 +2465,9 @@
       const i18n = {
         zh: {
           navWhat: "产品简介", navModes: "七大模式", navCompare: "对比方案", navInstall: "免费下载",
-          releaseDesc: "开源免费 · 七合一原生桌面端 · macOS（Apple Silicon）& Windows 10/11",
+          releaseDesc: "开源免费 · 七合一原生桌面端 · macOS（Apple Silicon / Intel）& Windows 10/11",
           heroTitle: '<span class="accent-word">抖音 · 红果 · TikTok · B站 · YouTube · 人人视频 · TVBox</span><br>一个原生桌面客户端搞定。',
-          heroSub: "MyDouyin 是基于 Go 与 MyGo 构建的开源原生七合一视频桌面端，支持 macOS（Apple Silicon）与 Windows 10/11。无需 Electron、安卓模拟器、FFmpeg、Node 或 yt-dlp，单窗硬解畅看六大平台，以及你自己添加的 TVBox 订阅、网盘与直播源；国内平台直连，海外平台走代理。",
+          heroSub: "MyDouyin 是基于 Go 与 MyGo 构建的开源原生七合一视频桌面端，支持 macOS（Apple Silicon / Intel）与 Windows 10/11。无需 Electron、安卓模拟器、FFmpeg、Node 或 yt-dlp，单窗硬解畅看六大平台，以及你自己添加的 TVBox 订阅、网盘与直播源；国内平台直连，海外平台走代理。",
           dlMac: "免费下载 macOS 版（Apple Silicon）", dlWin: "免费下载 Windows 版（x64）", allInstall: "安装步骤 ↓",
           badge1: "⌘1–⌘7 七模式秒切 · 未进入零后台请求", badge2: "无需安卓模拟器、FFmpeg、yt-dlp 或商店扩展", badge3: "国内四端直连 · TikTok / YouTube / MyTV 共用海外代理",
           tabSplit: "抖音 / 红果切幕对比", tabPlayer: "抖音原生播放与弹幕", tabHgDetail: "红果短剧选集与剧评", tabHgPlayer: "红果短剧连播与弹幕",
@@ -2472,9 +2479,9 @@
           hudHgP1: "全程免登录免费看全集", hudHgP2: "点击弹幕直达剧情时间点", hudHgP3: "播完自动连播 · 本地断点续播",
           kbdLabel: "敲键盘或点击体验七模式切换：", kbd1: "抖音", kbd2: "红果", kbd4: "B站", kbd6: "人人视频", kbdPrev: "上一实拍", kbdNext: "下一实拍", kbdTheme: "浅 / 深主题",
           whatTitle: "MyDouyin 七模式桌面客户端是什么？",
-          whatDesc: "MyDouyin 是一款面向 macOS（Apple Silicon）和 Windows 10/11 的开源原生桌面视频软件，把抖音、红果短剧、TikTok、哔哩哔哩、YouTube、人人视频与 TVBox 影视放进同一个轻量化窗口。界面与播放直接调用系统原生能力，不常驻 Chromium / Electron，也不需要安卓模拟器或外部命令行工具。",
+          whatDesc: "MyDouyin 是一款面向 macOS（Apple Silicon / Intel）和 Windows 10/11 的开源原生桌面视频软件，把抖音、红果短剧、TikTok、哔哩哔哩、YouTube、人人视频与 TVBox 影视放进同一个轻量化窗口。界面与播放直接调用系统原生能力，不常驻 Chromium / Electron，也不需要安卓模拟器或外部命令行工具。",
           s1k: "七模式一体", s1v: "MyDouyin（⌘1）、MyHongguo（⌘2）、MyTikTok（⌘3）、MyBili（⌘4）、MyYouTube（⌘5）、MyRenren（⌘6）、MyTV（⌘7），单窗秒切",
-          s2k: "支持平台", s2v: "macOS（Apple Silicon / M 系列）与 Windows 10 / 11（x64）",
+          s2k: "支持平台", s2v: "macOS（Apple Silicon 与 Intel，macOS 13 及以上）与 Windows 10 / 11（x64）",
           s3k: "原生解码与流媒体", s3v: "AVFoundation 零写盘 / Media Foundation 硬解，内置红果 CENC、B站 DASH→HLS、YouTube 纯 Go SABR、人人视频 CDN 自动容灾与 MyTV 的 MKV / TS 纯 Go 转封装",
           s4k: "国内外代理隔离", s4v: "TikTok、YouTube 与 MyTV 共用海外代理（自动跟随系统代理或手动填写），MyTV 视频流先直连；抖音、红果、B站与人人视频保持直连",
           s5k: "登录与免登录", s5v: "红果与 MyTV 无需账号；抖音、B站、YouTube 与人人视频免登录可看公开内容；各模式登录会话各自独立存本机",
@@ -2553,7 +2560,7 @@
           r4k: "解码、内存与依赖", r4a: "macOS ~65 MB 原生硬解零写盘，Windows 原生硬解；免 FFmpeg / yt-dlp / Node", r4b: "多开视频标签后内存持续暴涨、硬盘持续写缓存", r4c: "常驻 500 MB–2 GB+ 内存，风扇噪音与发烫明显",
           r5k: "字幕、弹幕与伴随", r5a: "TikTok / YouTube 双语字幕、B站分段弹幕、人人精选弹幕、全局历史与置顶 ⌘⇧T", r5b: "各平台交互割裂，需要安装多个油猴脚本拼凑", r5c: "体积庞大，每次升级需重新下载完整安装包",
           instTitle: "如何在 macOS 和 Windows 上下载安装 MyDouyin", instSub: "安装包优先通过 Cloudflare R2 全球节点高速直连分发，同时同步至 GitHub Releases 并附带 SHA256SUMS 校验和，支持安装后在应用内一键签名增量升级。",
-          macDmgName: "macOS 安装镜像（推荐）", macTarName: "macOS 便携压缩包", winExeName: "Windows 安装程序（推荐）", winTarName: "Windows 免安装绿色版",
+          macDmgName: "macOS 安装镜像（Apple Silicon，推荐）", macIntelName: "macOS 安装镜像（Intel）", macTarName: "macOS 便携压缩包", winExeName: "Windows 安装程序（推荐）", winTarName: "Windows 免安装绿色版",
           shaName: "文件完整性校验 SHA256SUMS", copyBtn: "复制命令", copied: "已复制",
           macGateLabel: "macOS 首次打开提示「无法验证开发者 / 已损坏」解决命令",
           macS1: "双击打开 .dmg，将 MyDouyin.app 拖进「应用程序」文件夹。",
@@ -2565,11 +2572,11 @@
           winS3: "启动后按 Ctrl+1–Ctrl+7 切换七种模式，按 Ctrl+Shift+T 切换窗口置顶。",
           faqTitle: "常见问题：七模式桌面端使用解答",
           q1: "红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？",
-          a1: "有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 ⌘2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。",
+          a1: "有。MyDouyin 内置完整的 MyHongguo 红果短剧模式，原生运行在 macOS（Apple Silicon / Intel）和 Windows 10/11 电脑上，不需要安卓模拟器或手机投屏。打开软件后点击左上角品牌胶囊或按 ⌘2 / Ctrl+2，即可免费观看真人短剧、漫剧与 AI 剧，支持榜单、分类、搜索、全集选集、剧评、实时弹幕与本地断点续播。",
           q2: "怎么在抖音、红果短剧、TikTok、B站、YouTube、人人视频和 MyTV 七种模式间切换？",
           a2: "点击窗口左上角品牌切换胶囊，或直接按 ⌘1–⌘7（Windows 为 Ctrl+1–Ctrl+7）即可秒切。未切入的模式采用懒加载零后台请求；切出时自动保存观看进度并释放播放器，不会残留后台声音。按 ? 可随时查看全部播放快捷键（含 W/A/S/D 与 ⌘⇧T 窗口置顶）。",
           q3: "不登录账号可以直接使用哪些模式？",
-          a3: "MyHongguo 红果短剧全程免登录匿名运行，追剧收藏和断点进度保存在本机；MyTV 没有账号体系，只需添加片源，个别网盘片源需要扫码登录对应网盘；MyDouyin、MyBili、MyYouTube 与 MyRenren 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并直接播放公开视频或剧集；仅在同步个人推荐、订阅、点赞收藏、发评论/弹幕、B站 AI 字幕或人人视频高清画质与云端历史收藏时需要分别登录。",
+          a3: "MyHongguo 红果短剧默认免登录匿名运行，追剧收藏和断点进度保存在本机，也可以扫码登录红果账号，跨设备同步追剧与续播进度；MyTV 没有账号体系，只需添加片源，个别网盘片源需要扫码登录对应网盘；MyDouyin、MyBili、MyYouTube 与 MyRenren 也支持免登录浏览公开推荐、分区、搜索、作者/频道主页并直接播放公开视频或剧集；仅在同步个人推荐、订阅、点赞收藏、发评论/弹幕、B站 AI 字幕或人人视频高清画质与云端历史收藏时需要分别登录。",
           q4: "MyTikTok 和 MyYouTube 如何配置代理？会影响抖音、红果、B站或人人视频吗？",
           a4: "不会影响。进入 MyTikTok（⌘3）或 MyYouTube（⌘5）后，海外请求、媒体拉流与字幕翻译默认自动识别系统代理（代理开关 5 秒内自动跟进），也可以在「设置 › 海外网络代理（TikTok / YouTube 共用）」手动填入 http:// 或 socks5:// 代理。该设置只作用于 TikTok、YouTube 与 MyTV（MyTV 的视频流先直连、失败才走代理，局域网与 Tailscale 地址始终直连），抖音、红果短剧、B站与人人视频继续直连。",
           q5: "Windows 上使用需要装 FFmpeg、yt-dlp 或微软商店 HEVC 扩展吗？",
@@ -2591,9 +2598,9 @@
         },
         en: {
           navWhat: "Overview", navModes: "Seven Modes", navCompare: "Comparison", navInstall: "Download",
-          releaseDesc: "Free & Open Source · 7-in-1 Native Desktop · macOS (Apple Silicon) & Windows 10/11",
+          releaseDesc: "Free & Open Source · 7-in-1 Native Desktop · macOS (Apple Silicon / Intel) & Windows 10/11",
           heroTitle: '<span class="accent-word">Douyin · Hongguo · TikTok · bilibili · YouTube · Renren · TVBox</span><br>in One Native Desktop App.',
-          heroSub: "MyDouyin is an open-source 7-in-1 native video client built with Go and MyGo for macOS (Apple Silicon) and Windows 10/11. No Electron, Android emulators, FFmpeg, Node, or yt-dlp. Play all six platforms, plus the TVBox subscriptions, drives, and live sources you add yourself, with OS hardware decode. Domestic platforms connect directly and overseas platforms go through a proxy.",
+          heroSub: "MyDouyin is an open-source 7-in-1 native video client built with Go and MyGo for macOS (Apple Silicon / Intel) and Windows 10/11. No Electron, Android emulators, FFmpeg, Node, or yt-dlp. Play all six platforms, plus the TVBox subscriptions, drives, and live sources you add yourself, with OS hardware decode. Domestic platforms connect directly and overseas platforms go through a proxy.",
           dlMac: "Free Download for macOS (Apple Silicon)", dlWin: "Free Download for Windows (x64)", allInstall: "Install Guide ↓",
           badge1: "Cmd+1–Cmd+7 instant mode switch · Lazy zero-traffic startup", badge2: "No Android emulators, FFmpeg, yt-dlp, or Store codecs", badge3: "Four domestic modes direct · Shared overseas proxy for TikTok, YouTube & MyTV",
           tabSplit: "Douyin / Hongguo Curtain", tabPlayer: "Douyin Player & Danmaku", tabHgDetail: "Hongguo Episodes & Reviews", tabHgPlayer: "Hongguo Series Player",
@@ -2605,9 +2612,9 @@
           hudHgP1: "Login-Free Full Episodes", hudHgP2: "Click Danmaku to Jump Timestamps", hudHgP3: "Auto-Next · Local Resume",
           kbdLabel: "Press keys or click keycaps to try:", kbd1: "Douyin", kbd2: "Hongguo", kbd4: "bilibili", kbd6: "Renren", kbdPrev: "Prev Shot", kbdNext: "Next Shot", kbdTheme: "Light / Dark",
           whatTitle: "What is MyDouyin?",
-          whatDesc: "MyDouyin is an open-source native desktop client for macOS (Apple Silicon) and Windows 10/11 combining Douyin, Hongguo Short Dramas, TikTok, bilibili, YouTube, Renren Video, and TVBox sources in one window. UI and playback run natively without Electron, Android emulators, or external binaries.",
+          whatDesc: "MyDouyin is an open-source native desktop client for macOS (Apple Silicon / Intel) and Windows 10/11 combining Douyin, Hongguo Short Dramas, TikTok, bilibili, YouTube, Renren Video, and TVBox sources in one window. UI and playback run natively without Electron, Android emulators, or external binaries.",
           s1k: "Seven modes in one", s1v: "MyDouyin (Cmd+1), MyHongguo (Cmd+2), MyTikTok (Cmd+3), MyBili (Cmd+4), MyYouTube (Cmd+5), MyRenren (Cmd+6), MyTV (Cmd+7)",
-          s2k: "Supported OS", s2v: "macOS (Apple Silicon / M-series) & Windows 10 / 11 (x64)",
+          s2k: "Supported OS", s2v: "macOS (Apple Silicon & Intel, macOS 13+) & Windows 10 / 11 (x64)",
           s3k: "Native streaming", s3v: "AVFoundation zero-disk-cache / Media Foundation, built-in Hongguo CENC, bilibili DASH→HLS, pure-Go YouTube SABR, Renren CDN failover & MyTV pure-Go MKV / TS remuxing",
           s4k: "Proxy isolation", s4v: "TikTok, YouTube & MyTV share the overseas proxy (auto-follows OS proxy or manual), MyTV streams try direct first; Douyin, Hongguo, bilibili & Renren stay direct",
           s5k: "Account model", s5v: "Hongguo and MyTV need no account; Douyin, bilibili, YouTube & Renren browse public feeds without login; isolated local sessions per mode",
@@ -2686,7 +2693,7 @@
           r4k: "Decode & dependencies", r4a: "~65 MB macOS zero-disk-cache decode, native Windows decode; no FFmpeg / yt-dlp / Node", r4b: "Memory climbs and disk caches grow across video tabs", r4c: "500 MB–2 GB+ resident memory and loud fans",
           r5k: "Subtitles, danmaku & PiP", r5a: "Bilingual subs, bilibili segmented danmaku, Renren curated danmaku, unified history & Always on Top", r5b: "Fragmented UX patched together with userscripts", r5c: "Huge installers and full manual re-downloads",
           instTitle: "How to Download and Install MyDouyin on macOS and Windows", instSub: "Downloads are served directly from Cloudflare R2 edge nodes and mirrored on GitHub Releases with SHA256SUMS verification and one-click signed delta updates.",
-          macDmgName: "macOS Disk Image (Recommended)", macTarName: "macOS Portable Archive", winExeName: "Windows Installer (Recommended)", winTarName: "Windows Portable Archive",
+          macDmgName: "macOS Disk Image (Apple Silicon, Recommended)", macIntelName: "macOS Disk Image (Intel)", macTarName: "macOS Portable Archive", winExeName: "Windows Installer (Recommended)", winTarName: "Windows Portable Archive",
           shaName: "Checksums (SHA256SUMS)", copyBtn: "Copy", copied: "Copied",
           macGateLabel: "Fix macOS Gatekeeper warning on first launch",
           macS1: "Open the .dmg and drag MyDouyin.app into Applications.",
@@ -2698,11 +2705,11 @@
           winS3: "Press Ctrl+1–Ctrl+7 to switch across all seven modes, and Ctrl+Shift+T to toggle Always on Top.",
           faqTitle: "FAQ: 7-in-1 Native Desktop Client Questions",
           q1: "Is there a desktop app for Hongguo Short Dramas without using an Android emulator?",
-          a1: "Yes. MyDouyin includes a built-in MyHongguo mode natively for macOS (Apple Silicon) and Windows 10/11 without Android emulators or screen mirroring. Click the top-left switcher or press Cmd+2 / Ctrl+2 for live-action, animated, and AI dramas with rankings, filters, episodes, reviews, danmaku, and local resume.",
+          a1: "Yes. MyDouyin includes a built-in MyHongguo mode natively for macOS (Apple Silicon / Intel) and Windows 10/11 without Android emulators or screen mirroring. Click the top-left switcher or press Cmd+2 / Ctrl+2 for live-action, animated, and AI dramas with rankings, filters, episodes, reviews, danmaku, and local resume.",
           q2: "How do I switch between Douyin, Hongguo, TikTok, bilibili, YouTube, Renren Video, and MyTV?",
           a2: "Click the top-left brand switcher pill or press Cmd+1 through Cmd+7 (Ctrl+1–Ctrl+7 on Windows). Untouched modes remain lazily uninitialized with zero background traffic, and switching cleanly checkpoints progress and releases the previous player. Press ? anytime for the full shortcut list.",
           q3: "Which modes work without logging in?",
-          a3: "MyHongguo runs completely login-free with local favorites and resume progress. MyTV has no account: you only add sources, and some drive sources ask for a QR login to that drive. MyDouyin, MyBili, MyYouTube, and MyRenren also let you browse public feeds, categories, search, and creator or channel pages and play public videos or episodes without signing in. Login is only needed for personalized feeds, subscriptions, likes, comments, danmaku posting, bilibili AI subtitles, or Renren HD quality and cloud sync.",
+          a3: "MyHongguo works login-free by default with local favorites and resume progress, and you can scan a QR code to sign in and sync favorites and progress across devices. MyTV has no account: you only add sources, and some drive sources ask for a QR login to that drive. MyDouyin, MyBili, MyYouTube, and MyRenren also let you browse public feeds, categories, search, and creator or channel pages and play public videos or episodes without signing in. Login is only needed for personalized feeds, subscriptions, likes, comments, danmaku posting, bilibili AI subtitles, or Renren HD quality and cloud sync.",
           q4: "How do I configure a proxy for MyTikTok and MyYouTube without affecting domestic modes?",
           a4: "MyTikTok (Cmd+3) and MyYouTube (Cmd+5) share the Overseas Proxy setting, which automatically detects your OS system proxy when left blank (picking up changes within 5s) or accepts a manual http:// / socks5:// proxy. MyTV also uses it for site requests, but its video streams try a direct connection first and LAN and Tailscale addresses always stay direct. Douyin, Hongguo, bilibili, and Renren Video stay direct and unaffected.",
           q5: "Do I need FFmpeg, yt-dlp, or Microsoft Store HEVC extensions on Windows?",
@@ -2959,10 +2966,11 @@
       const isWin = /Windows/i.test(navigator.userAgent);
       const cfBase = "https://dl.imclawd.tech/mydouyin/";
       let latestUrls = {
-        macDmg: cfBase + "mydouyin-0.2.47-arm64.dmg",
-        macTar: cfBase + "mydouyin-0.2.47-darwin-arm64.tar.gz",
-        winExe: cfBase + "mydouyin-setup-0.2.47-amd64.exe",
-        winTar: cfBase + "mydouyin-0.2.47-windows-amd64.tar.gz",
+        macDmg: cfBase + "mydouyin-0.2.57-arm64.dmg",
+        macIntel: cfBase + "mydouyin-0.2.57-amd64.dmg",
+        macTar: cfBase + "mydouyin-0.2.57-darwin-arm64.tar.gz",
+        winExe: cfBase + "mydouyin-setup-0.2.57-amd64.exe",
+        winTar: cfBase + "mydouyin-0.2.57-windows-amd64.tar.gz",
         sha: cfBase + "SHA256SUMS"
       };
 
@@ -3016,12 +3024,14 @@
           const assets = Array.isArray(rel.assets) ? rel.assets : [];
           const find = (re) => assets.find((a) => re.test(a.name));
           const dmg = find(/arm64\.dmg$/i);
+          const intel = find(/-amd64\.dmg$/i);
           const mtar = find(/darwin-arm64\.tar\.gz$/i);
           const exe = find(/setup-.*amd64\.exe$/i);
           const wtar = find(/windows-amd64\.tar\.gz$/i);
           const sha = find(/^SHA256SUMS$/i);
           const cfUrl = (asset) => cfBase + encodeURIComponent(asset.name);
           if (dmg) { latestUrls.macDmg = cfUrl(dmg); document.getElementById("dlMacDmg").href = cfUrl(dmg); document.getElementById("macDmgFile").textContent = dmg.name; }
+          if (intel) { latestUrls.macIntel = cfUrl(intel); document.getElementById("dlMacIntel").href = cfUrl(intel); document.getElementById("macIntelFile").textContent = intel.name; }
           if (mtar) { latestUrls.macTar = cfUrl(mtar); document.getElementById("dlMacTar").href = cfUrl(mtar); document.getElementById("macTarFile").textContent = mtar.name; }
           if (exe) { latestUrls.winExe = cfUrl(exe); document.getElementById("dlWinExe").href = cfUrl(exe); document.getElementById("winExeFile").textContent = exe.name; }
           if (wtar) { latestUrls.winTar = cfUrl(wtar); document.getElementById("dlWinTar").href = cfUrl(wtar); document.getElementById("winTarFile").textContent = wtar.name; }

@@ -20,11 +20,11 @@
 
 **Open-source native 7-in-1 video desktop client (macOS / Windows)**
 
-**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS (Apple Silicon)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok), **MyBili** (bilibili), **MyYouTube** (YouTube), **MyRenren** (Renren Video), and **MyTV** (TVBox subscriptions, OpenList / WebDAV drives, and live TV that you add yourself) inside one window without Electron, Android emulators, FFmpeg binaries, or Node/Deno/yt-dlp. Domestic platforms connect directly, and overseas platforms go through a separate proxy.
+**MyDouyin** is a lightweight native desktop application built with Go and [MyGo](https://github.com/egoist/mygo) for **macOS (Apple Silicon / Intel)** and **Windows 10/11 (x64)**. It combines **MyDouyin** (Douyin), **MyHongguo** (Hongguo Short Dramas), **MyTikTok** (TikTok), **MyBili** (bilibili), **MyYouTube** (YouTube), **MyRenren** (Renren Video), and **MyTV** (TVBox subscriptions, OpenList / WebDAV drives, and live TV that you add yourself) inside one window without Electron, Android emulators, FFmpeg binaries, or Node/Deno/yt-dlp. Domestic platforms connect directly, and overseas platforms go through a separate proxy.
 
 [简体中文](README.md) · **English**
 
-[![Latest Release](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=latest&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) ![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-111111?style=flat-square&logo=apple&logoColor=white) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4?style=flat-square) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/margbug01/MyDouyin?style=flat-square&label=latest&color=fe2c55)](https://github.com/margbug01/MyDouyin/releases/latest) ![macOS Apple Silicon | Intel](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4?style=flat-square) ![Go + MyGo](https://img.shields.io/badge/Go-MyGo%20Native-00add8?style=flat-square&logo=go&logoColor=white) [![Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-2563eb?style=flat-square)](LICENSE)
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/mydouyin)
 
@@ -43,12 +43,12 @@
 
 ## What is MyDouyin?
 
-**MyDouyin** is an open-source native desktop client for **macOS (Apple Silicon)** and **Windows 10/11 (x64)** that integrates **Douyin**, **Hongguo Short Dramas** (红果短剧), **TikTok**, **bilibili**, **YouTube**, **Renren Video** (人人视频), and **TVBox** sources inside one lightweight window. Built with Go and [MyGo](https://github.com/egoist/mygo), it draws its UI natively and decodes video through OS hardware pipelines instead of wrapping Chromium/Electron, running Android emulators, or shelling out to external tools.
+**MyDouyin** is an open-source native desktop client for **macOS (Apple Silicon / Intel)** and **Windows 10/11 (x64)** that integrates **Douyin**, **Hongguo Short Dramas** (红果短剧), **TikTok**, **bilibili**, **YouTube**, **Renren Video** (人人视频), and **TVBox** sources inside one lightweight window. Built with Go and [MyGo](https://github.com/egoist/mygo), it draws its UI natively and decodes video through OS hardware pipelines instead of wrapping Chromium/Electron, running Android emulators, or shelling out to external tools.
 
 | Property | Specification |
 | --- | --- |
 | **Seven modes in one** | `MyDouyin` (`Cmd+1`), `MyHongguo` (`Cmd+2`), `MyTikTok` (`Cmd+3`), `MyBili` (`Cmd+4`), `MyYouTube` (`Cmd+5`), `MyRenren` (`Cmd+6`), and `MyTV` (`Cmd+7`), switching cleanly with isolated state |
-| **Supported platforms** | macOS (Apple Silicon / arm64), Windows 10 / 11 (x64) |
+| **Supported platforms** | macOS 13 or later (Apple Silicon / arm64 and Intel / x86_64), Windows 10 / 11 (x64) |
 | **Playback and streaming** | Native AVFoundation on macOS (zero persistent disk cache); native Media Foundation + D3D11 GPU textures on Windows (no FFmpeg); built-in Hongguo streaming CENC decryption, bilibili DASH-to-HLS local bridge, pure-Go YouTube SABR adaptive streaming (no Node/Deno/yt-dlp), Renren Video direct Alibaba Cloud CDN preference with automatic failover, and MyTV pure-Go MKV / TS remuxing with m3u8 ad filtering |
 | **Subtitles and danmaku** | TikTok WebVTT subtitle overlay with automatic Chinese translation, YouTube bilingual subtitles and chapters, bilibili segmented long-video danmaku and AI subtitles, Douyin and Hongguo live danmaku, Renren Video all/curated danmaku list with timestamp jump, and MyTV same-name SRT / ASS subtitles from drives plus online subtitle search |
 | **Proxy isolation** | TikTok, YouTube, and MyTV share the overseas proxy (TikTok and YouTube auto-detect the OS system proxy when it is blank; you can also enter `http://` / `socks5://`). MyTV video streams try a direct connection first and use the proxy only when that fails. LAN and Tailscale addresses always connect directly. Douyin, Hongguo, bilibili, and Renren Video connect directly without proxy conflicts |
@@ -211,9 +211,9 @@ All figures come from measurements recorded in this repository (see [PERFORMANCE
 
 ## Installation and updates
 
-### macOS (Apple Silicon)
+### macOS (Apple Silicon / Intel)
 
-1. Download the latest `mydouyin-<version>-arm64.dmg` from [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest).
+1. Download the disk image for your chip: `mydouyin-<version>-arm64.dmg` for Apple Silicon (M series) or `mydouyin-<version>-amd64.dmg` for Intel (macOS 13 Ventura or later). If you are not sure, open the Apple menu › About This Mac: a "Chip" line starting with Apple M means Apple Silicon, a "Processor" line with Intel means Intel. Get it from [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest).
 2. Open the `.dmg` and drag **MyDouyin.app** into **Applications**.
 3. Because the build is not Apple-notarized yet, allow it under **System Settings › Privacy & Security › Open Anyway**, or run:
 
@@ -261,7 +261,7 @@ go run .
 go test ./...
 ```
 
-- **macOS (builds both `darwin/arm64` and `windows/amd64` releases)**: Run `./scripts/build-release.sh`. It builds from a clean Git archive and keeps only the latest 1 `build.noindex/release-*` directory by default (run `./scripts/build-release.sh --prune-only --keep 0` after uploading to free disk space).
+- **macOS (builds `darwin/arm64`, `darwin/amd64`, and `windows/amd64` releases)**: Run `./scripts/build-release.sh`. It builds from a clean Git archive and keeps only the latest 1 `build.noindex/release-*` directory by default (run `./scripts/build-release.sh --prune-only --keep 0` after uploading to free disk space).
 - **Publish to Cloudflare R2 update feed and GitHub Releases**: Run `./scripts/publish-release.sh` (uploads versioned binaries to `https://dl.imclawd.tech/mydouyin/` first, then `no-cache` manifests, and mirrors the release to GitHub Releases).
 - **Windows (PowerShell 7)**: Run `./scripts/build-windows.ps1`, which also prunes old `build.noindex/release-*` directories automatically.
 
@@ -269,7 +269,7 @@ go test ./...
 
 ### Is there a desktop client for Hongguo Short Dramas without using an Android emulator?
 
-Yes. MyDouyin includes a native **MyHongguo** mode that runs directly on macOS (Apple Silicon) and Windows 10/11 (x64) without Android emulators or screen mirroring. Click the top-left brand pill or press `Cmd+2` / `Ctrl+2` to browse Dual-Wing Orbit, Discover, Rankings, Filters, New Releases, Search, series details, danmaku, comments, and local episode resume.
+Yes. MyDouyin includes a native **MyHongguo** mode that runs directly on macOS (Apple Silicon / Intel) and Windows 10/11 (x64) without Android emulators or screen mirroring. Click the top-left brand pill or press `Cmd+2` / `Ctrl+2` to browse Dual-Wing Orbit, Discover, Rankings, Filters, New Releases, Search, series details, danmaku, comments, and local episode resume.
 
 ### What works without signing in?
 
@@ -296,6 +296,10 @@ Open **Settings** in the top-right corner and check the **MyHongguo** section. D
 No. When entering **MyTikTok** (`Cmd+3` / `Ctrl+3`) or **MyYouTube** (`Cmd+5` / `Ctrl+5`), overseas API requests, media streaming, and subtitle translation automatically follow your OS system proxy (macOS network proxy settings or Windows Internet Options, picking up changes within 5 seconds). You can also enter a manual `http://` or `socks5://` proxy under **Settings › 海外网络代理（TikTok / YouTube 共用） (Overseas proxy)**. It applies only to TikTok, YouTube, and MyTV while Douyin, Hongguo, bilibili, and Renren Video connect directly.
 
 MyTV uses this proxy for subscription and site API requests. Video streams try a direct connection first, so domestic CDNs do not reject them for coming through an overseas proxy. When the direct connection fails, MyTV uses the proxy and remembers that host for 30 minutes. LAN, `.local`, and Tailscale (`100.64.0.0/10`) addresses always connect directly, so drives on a NAS are not affected.
+
+When the MyTV proxy is left empty, subscription and site API requests connect directly. Only TMDB (lists and posters) follows the OS system proxy, so the TMDB key test passes without a manual proxy.
+
+If you use a rule-based tool such as Clash, route all ByteDance domains directly, not just `GEOSITE,douyin`. Douyin's captcha and login pages use shared domains such as `zijieapi.com`, `bytedance.com`, and `byteimg.com`. If those go through an overseas node, one session shows both domestic and overseas IPs, and the captcha fails with "网络环境较差 [5014]". Use the rule order `GEOSITE,tiktok,PROXY`, then `GEOSITE,bytedance,DIRECT`, then `GEOSITE,cn,DIRECT`. The `bytedance` list also contains tiktok.com, so the tiktok rule must come first.
 
 ### Does MyTV come with content? Do alist-tvbox PG subscriptions work?
 

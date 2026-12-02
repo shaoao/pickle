@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"douyin/internal/media"
 )
 
 // flexInt64 unmarshals Bilibili JSON integer fields that may arrive as a JSON
@@ -314,6 +316,7 @@ type Playback struct {
 	DurlBackupURLs  []string
 	Duration        time.Duration
 	MediaHeaders    map[string]string
+	Loudness        media.LoudnessMeta // from playurl's volume (measured_i, measured_tp)
 }
 
 // Danmaku is one bullet comment decoded from /x/v2/dm/web/seg.so.

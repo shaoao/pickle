@@ -46,7 +46,22 @@ type StreamOptions struct {
 	DASH       *DASHSource // optional split-track DASH stream bridged to HLS
 	SABR       *SABRSource // optional YouTube SABR stream bridged to HLS
 	FilterAds  bool        // strip short inserted HLS ad bursts on VOD playlists
+
+	// Loudness is what the service says of the stream's loudness; with
+	// LoudnessNorm the player levels the stream toward LoudnessTargetLUFS.
+	Loudness     LoudnessMeta
+	LoudnessNorm bool
+
+	// onSegmentAudio receives, now and then, the head of an HLS segment the
+	// proxy served (kind "ts" or "adts"), on a goroutine of its own, for the
+	// macOS player to measure loudness AVPlayer gives no access to.
+	onSegmentAudio func(data []byte, kind string)
 }
+
+const (
+	segmentAudioEvery = 2 * time.Second
+	segmentAudioMax   = 192 << 10
+)
 
 type proxyRoute struct {
 	addr      string // host:port the route's player reaches the proxy at
@@ -61,6 +76,9 @@ type proxyRoute struct {
 	mkvPlan   *mkvPlan
 	ctx       context.Context
 	cancel    context.CancelFunc
+
+	segmentAudio   func(data []byte, kind string)
+	segmentAudioAt atomic.Int64 // UnixNano of the last segment handed to segmentAudio
 
 	// Optional one-shot cached playlist from preflight probe so the first
 	// Media Foundation request does not fetch the .m3u8 a second time.
@@ -397,6 +415,8 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		isLAN:     host != "",
 		ctx:       routeCtx,
 		cancel:    routeCancel,
+
+		segmentAudio: opts.onSegmentAudio,
 	}
 
 	if opts.DASH != nil {
@@ -789,6 +809,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if seqIdx < 0 {
 			seqIdx = 0
 		}
+		route.sampleSegmentAudio(tsBytes, "ts")
 		fmp4, err := remuxTSToFMP4(tsBytes, uint32(seqIdx+1), remuxPlan)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -851,10 +872,14 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				serveBytesWithRange(w, r, ct, data)
 				return
 			}
+			route.sampleSegmentAudio(data[off:], "ts")
 			serveBytesWithRange(w, r, "video/mp2t", data[off:])
 			return
 		}
 		body = br
+	}
+	if kind := segmentAudioKind(leaf); kind != "" && method == http.MethodGet && wholeResponse(resp) && route.claimSegmentAudio() {
+		body = &segmentTee{r: body, buf: make([]byte, 0, segmentAudioMax), kind: kind, done: route.segmentAudio}
 	}
 	if method == http.MethodGet && resp.StatusCode >= 200 && resp.StatusCode < 300 && isPlaylistResponse(resp.Request.URL.String(), ct) {
 		body, rerr := io.ReadAll(io.LimitReader(body, maxPlaylistBytes+1))
@@ -891,6 +916,56 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.Copy(w, body)
 	}
+}
+
+func segmentAudioKind(leaf string) string {
+	switch leaf {
+	case "seg.ts":
+		return "ts"
+	case "seg.aac":
+		return "adts"
+	}
+	return ""
+}
+
+// claimSegmentAudio reports whether a segment served now should go to
+// segmentAudio: at most one every segmentAudioEvery.
+func (route *proxyRoute) claimSegmentAudio() bool {
+	if route.segmentAudio == nil {
+		return false
+	}
+	now := time.Now().UnixNano()
+	last := route.segmentAudioAt.Load()
+	return now-last >= int64(segmentAudioEvery) && route.segmentAudioAt.CompareAndSwap(last, now)
+}
+
+// sampleSegmentAudio hands a copy of data's head to segmentAudio when one
+// is due, without waiting for it.
+func (route *proxyRoute) sampleSegmentAudio(data []byte, kind string) {
+	if route.claimSegmentAudio() {
+		go route.segmentAudio(append([]byte(nil), data[:min(len(data), segmentAudioMax)]...), kind)
+	}
+}
+
+// segmentTee copies the first cap(buf) bytes read through it and hands them
+// to done, on a goroutine of its own, once it has them or the body ends.
+type segmentTee struct {
+	r    io.Reader
+	buf  []byte
+	kind string
+	done func([]byte, string)
+}
+
+func (t *segmentTee) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if t.buf != nil {
+		t.buf = append(t.buf, p[:min(n, cap(t.buf)-len(t.buf))]...)
+		if len(t.buf) == cap(t.buf) || err != nil {
+			go t.done(t.buf, t.kind)
+			t.buf = nil
+		}
+	}
+	return n, err
 }
 
 // tsDisguisePeek is how far into an HLS segment a fake image header may run.

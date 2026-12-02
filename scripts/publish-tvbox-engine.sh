@@ -2,6 +2,7 @@
 # Package the optional MyTV Android source engine (GPL-3.0 xiugou-tv) for
 # MyTV's one-click install and upload it to Cloudflare R2:
 #   tvbox-engine-<ver>-darwin-arm64.zip   built from source with a jlink JRE
+#   tvbox-engine-<ver>-darwin-amd64.zip   the same, with an x86_64 JRE for Intel Macs
 #   tvbox-engine-<ver>-windows-amd64.zip  companion/dist + runtime/jre from the
 #                                         upstream Windows portable release
 #   tvbox-engine-<ver>-source.tar.gz      the matching upstream source
@@ -76,6 +77,11 @@ mac=$out/tvbox-engine-$version-darwin-arm64.zip
 "$repo/scripts/build-tvbox-engine.sh" --repo "https://github.com/$upstream.git" --ref "$tag" --bundle-jre --out-dir "$work/built" --zip "$mac"
 (cd "$work" && zip -q "$mac" SOURCE.txt)
 
+echo "==> macOS x64: building from source with an x86_64 JRE"
+macx=$out/tvbox-engine-$version-darwin-amd64.zip
+"$repo/scripts/build-tvbox-engine.sh" --repo "https://github.com/$upstream.git" --ref "$tag" --bundle-jre --jre-arch x64 --zip "$macx"
+(cd "$work" && zip -q "$macx" SOURCE.txt)
+
 echo "==> Windows x64: combining upstream runtime ($win_runtime_repo $win_runtime_tag) with newly built companion-service.jar"
 gh release download "$win_runtime_tag" -R "$win_runtime_repo" -p "*windows-x64-*portable.zip" -D "$work"
 mkdir -p "$work/win" "$work/winpkg"
@@ -88,11 +94,11 @@ cp "$work/SOURCE.txt" "$work/legal/LICENSE" "$work/legal/THIRD_PARTY_LICENSES.md
 (cd "$work/winpkg" && zip -qr "$out/tvbox-engine-$version-windows-amd64.zip" .)
 
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
-python3 - "$out" "$version" "$public_url" "$(sha "$mac")" "$(sha "$out/tvbox-engine-$version-windows-amd64.zip")" > "$out/tvbox-engine.json" <<'PY'
+python3 - "$out" "$version" "$public_url" "$(sha "$mac")" "$(sha "$macx")" "$(sha "$out/tvbox-engine-$version-windows-amd64.zip")" > "$out/tvbox-engine.json" <<'PY'
 import json, sys
-out, ver, base, mac, win = sys.argv[1:]
+out, ver, base, mac, macx, win = sys.argv[1:]
 pkg = lambda plat, s: {"url": f"{base}/tvbox-engine-{ver}-{plat}.zip", "sha256": s}
-json.dump({"version": ver, "packages": {"darwin-arm64": pkg("darwin-arm64", mac), "windows-amd64": pkg("windows-amd64", win)}}, sys.stdout, indent=2)
+json.dump({"version": ver, "packages": {"darwin-arm64": pkg("darwin-arm64", mac), "darwin-amd64": pkg("darwin-amd64", macx), "windows-amd64": pkg("windows-amd64", win)}}, sys.stdout, indent=2)
 PY
 ls -lh "$out"
 cat "$out/tvbox-engine.json"

@@ -26,11 +26,12 @@ type CommentLink struct {
 }
 
 type commentExtra struct {
-	Start, End int // UTF-16 offsets in Text
-	Type       int
-	SecUID     string `json:"sec_uid"`
-	Search     string `json:"search_text"`
-	Link       string
+	Start, End    int // UTF-16 offsets in Text
+	Type          int
+	SecUID        string `json:"sec_uid"`
+	Search        string `json:"search_text"`
+	SearchQueryID string `json:"search_query_id"`
+	Link          string
 }
 
 var commentURL = regexp.MustCompile(`(?i)https?://[^\s\p{Z}<>"“”‘’。，！？、；：（）《》「」]+`)
@@ -62,6 +63,10 @@ func (x comment) links() []CommentLink {
 			}
 			text := x.Text[start:end]
 			link := CommentLink{Start: start, End: end}
+			search := extra.Search
+			if search == "" && extra.SearchQueryID != "" { // some search links name no search_text: the linked words are the query
+				search = strings.TrimSpace(text)
+			}
 			switch {
 			case extra.Type == 0 && extra.SecUID != "" && strings.HasPrefix(text, "@"):
 				link.Kind, link.Target = CommentMention, extra.SecUID
@@ -69,8 +74,8 @@ func (x comment) links() []CommentLink {
 				link.Kind, link.Target = CommentGroupInvite, extra.Link
 			case webURL(extra.Link):
 				link.Kind, link.Target = CommentURL, extra.Link
-			case extra.Type == 5 && extra.Search != "":
-				link.Kind, link.Target = CommentSearch, extra.Search
+			case extra.Type == 5 && search != "":
+				link.Kind, link.Target = CommentSearch, search
 			default:
 				continue
 			}

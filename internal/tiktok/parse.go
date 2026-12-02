@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"douyin/internal/dy"
+	"douyin/internal/media"
 )
 
 // flexInt parses JSON numbers or numeric strings (TikTok statsV2 uses strings).
@@ -126,6 +127,10 @@ type ttItem struct {
 		BitrateInfo   []ttBitrateInfo  `json:"bitrateInfo"`
 		SubtitleInfos []ttSubtitleInfo `json:"subtitleInfos"`
 		CLAInfo       ttCLAInfo        `json:"claInfo"`
+		VolumeInfo    *struct {
+			Loudness *float64 `json:"Loudness"` // integrated LUFS, e.g. -15.3
+			Peak     *float64 `json:"Peak"`     // linear, e.g. 0.79433
+		} `json:"volumeInfo"`
 	} `json:"video"`
 	Stats   ttStats `json:"stats"`
 	StatsV2 ttStats `json:"statsV2"`
@@ -351,6 +356,14 @@ func parseItems(items []ttItem) []dy.Video {
 		cover := firstNonEmpty(it.Video.Cover, it.Video.OriginCover, it.Video.DynamicCover)
 		originCover := firstNonEmpty(it.Video.OriginCover, it.Video.Cover)
 		avatar := firstNonEmpty(it.Author.AvatarThumb, it.Author.AvatarMed)
+		var loudness media.LoudnessMeta
+		if vi := it.Video.VolumeInfo; vi != nil && vi.Loudness != nil {
+			var peak float64
+			if vi.Peak != nil {
+				peak = *vi.Peak
+			}
+			loudness = media.NewLoudnessMeta(*vi.Loudness, peak)
+		}
 
 		out = append(out, dy.Video{
 			ID:           it.ID,
@@ -377,6 +390,7 @@ func parseItems(items []ttItem) []dy.Video {
 			Saved:        it.Collected,
 			Qualities:    qs,
 			Subtitles:    parseAllSubtitleTracks(it.Video.SubtitleInfos, it.Video.CLAInfo.CaptionInfos),
+			Loudness:     loudness,
 		})
 	}
 	return out

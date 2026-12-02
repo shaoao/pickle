@@ -5,7 +5,7 @@ repo=${MYDOUYIN_REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 build_root="$repo/build.noindex"
 keep_releases=${KEEP_RELEASES:-1}
 key_file=${MYGO_UPDATER_KEY_FILE:-$HOME/Library/Application Support/mygo/update-keys/MyDouyin/mygo-update.key}
-platforms=${PLATFORMS:-darwin/arm64,windows/amd64}
+platforms=${PLATFORMS:-darwin/arm64,darwin/amd64,windows/amd64}
 prune_only=0
 mygo_args=()
 
@@ -21,7 +21,7 @@ usage stays bounded. Windows uses system Media Foundation via mygo/ui/video
 with no bundled FFmpeg binaries.
 
 Options:
-  --platform, -platform <list>  Target platforms (default: darwin/arm64,windows/amd64)
+  --platform, -platform <list>  Target platforms (default: darwin/arm64,darwin/amd64,windows/amd64)
   --keep <N>                    Number of release-* dirs to keep (default: 1;
                                 0 allowed only with --prune-only)
   --prune-only                  Only prune build.noindex/release-* without building

@@ -12,6 +12,7 @@ release_dir=""
 r2_only=0
 github_only=0
 dry_run=0
+site=1
 version_override=""
 
 die() { printf 'publish-release: %s\n' "$*" >&2; exit 1; }
@@ -25,12 +26,15 @@ Dual-publishes a MyDouyin release built by scripts/build-release.sh:
      (immutable installers/archives/deltas first, then no-cache manifests/scripts).
   2. Creates or updates the corresponding GitHub Release v<version> so older
      clients and GitHub visitors stay seamlessly bridged.
+  3. Deploys the site (docs/) to Cloudflare Pages with this version stamped
+     in (scripts/publish-site.sh), unless only R2 or only GitHub is published.
 
 Options:
   --version <ver>   Override release version (default: inferred from manifest/mygo.json)
   --r2-only         Upload to Cloudflare R2 only (skip GitHub Releases)
   --github-only     Upload to GitHub Releases only (skip Cloudflare R2)
   --dry-run         Print planned uploads without mutating R2 or GitHub
+  --no-site         Skip deploying the site to Cloudflare Pages
   -h, --help        Show this help
 EOF
 }
@@ -41,6 +45,7 @@ while [[ $# -gt 0 ]]; do
     --r2-only) r2_only=1 ;;
     --github-only) github_only=1 ;;
     --dry-run) dry_run=1 ;;
+    --no-site) site=0 ;;
     --version)
       [[ $# -ge 2 ]] || die "missing value for --version"
       version_override=$2; shift ;;
@@ -72,8 +77,15 @@ all_files=()
 
 collect_file() {
   local f=$1
-  local base
+  local base seen
   base=$(basename "$f")
+  # Both darwin-arm64 and darwin-amd64 get the same install.sh; R2 and GitHub
+  # assets are keyed by name, so publish one and refuse names that differ.
+  for seen in ${all_files[@]+"${all_files[@]}"}; do
+    [[ $(basename "$seen") == "$base" ]] || continue
+    cmp -s "$seen" "$f" || die "$base differs between $seen and $f"
+    return 0
+  done
   case "$base" in
     SOURCE_COMMIT|.DS_Store|*.app|*.exe.sig) return 0 ;;
     update-*.json|SHA256SUMS|install.sh|install.ps1)
@@ -189,6 +201,14 @@ PY
       printf 'Creating GitHub Release %s...\n' "$tag"
       gh release create "$tag" -R "$gh_repo" --title "MyDouyin ${tag}" --notes-file "$notes_file" "${all_files[@]}"
     fi
+  fi
+fi
+
+if [[ $site -eq 1 && $r2_only -eq 0 && $github_only -eq 0 ]]; then
+  if [[ $dry_run -eq 1 ]]; then
+    printf '[dry-run] Pages deploy docs/ stamped v%s\n' "$version"
+  else
+    "$repo/scripts/publish-site.sh" "$version"
   fi
 fi
 

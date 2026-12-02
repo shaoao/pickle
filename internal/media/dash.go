@@ -3,14 +3,17 @@ package media
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"net/http"
 	"net/url"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,19 +24,23 @@ const (
 	dashMaxInitIndexBytes = 4 << 20
 	dashMaxSubsegBytes    = 32 << 20
 	dashAudioCacheLimit   = 8
+	dashHeadProbeBytes    = 32 << 10
 )
 
 // DASHTrack describes one elementary DASH stream (video or audio) backed by
 // an fMP4 file with SegmentBase init and sidx byte ranges.
 type DASHTrack struct {
 	URLs       []string
-	InitRange  string // e.g. "0-983"
+	InitRange  string // e.g. "0-983"; if this or IndexRange is empty, moov and sidx are found in the file head
 	IndexRange string // e.g. "984-1527"
 	Bandwidth  int
 	Codecs     string
 	Width      int
 	Height     int
 	FrameRate  string
+	// DecryptKey is the 16-byte AES-128 content key of a CENC (cenc,
+	// AES-CTR) protected track; nil for clear tracks.
+	DecryptKey []byte
 }
 
 // DASHSource configures a split-track DASH VOD stream bridged over the local
@@ -48,6 +55,7 @@ type DASHSource struct {
 
 type dashTrackState struct {
 	track      DASHTrack
+	findRanges bool // init/index ranges come from the file head, not the manifest
 	initStart  int64
 	initEnd    int64
 	indexStart int64
@@ -64,6 +72,11 @@ type dashTrackState struct {
 
 	videoRange    string // "PQ", "HLG", or ""
 	audioChannels int    // detected channel count (e.g. 2)
+	hlsCodec      string // RFC 6381 codec for the HLS CODECS attribute
+
+	// cenc decrypts a CENC track: cacheData is decrypted once at init, media
+	// bytes as they are fetched.
+	cenc *cencPlan
 
 	sidx   *SIDX
 	meta   *InitTrackMeta // populated in MPEG-TS mode
@@ -100,6 +113,9 @@ func newDASHPlan(ctx context.Context, client *http.Client, src *DASHSource, head
 	if src.Audio != nil && len(src.Audio.URLs) > 0 {
 		aState, err = newDASHTrackState(*src.Audio)
 		if err != nil {
+			if len(src.Audio.DecryptKey) > 0 {
+				return nil, fmt.Errorf("media: invalid DASH audio track: %w", err)
+			}
 			// Fall back to video-only if audio track metadata is malformed.
 			aState = nil
 		}
@@ -175,6 +191,17 @@ func newDASHTrackState(t DASHTrack) (*dashTrackState, error) {
 	if len(urls) == 0 {
 		return nil, errors.New("empty track URLs")
 	}
+	if len(t.DecryptKey) > 0 && len(t.DecryptKey) != 16 {
+		return nil, fmt.Errorf("decrypt key must be 16 bytes (got %d)", len(t.DecryptKey))
+	}
+	t.URLs = urls
+	if strings.TrimSpace(t.InitRange) == "" || strings.TrimSpace(t.IndexRange) == "" {
+		return &dashTrackState{
+			track:      t,
+			findRanges: true,
+			segCache:   make(map[int][]fMP4Sample),
+		}, nil
+	}
 	iStart, iEnd, ok1 := ParseByteRange(t.InitRange)
 	xStart, xEnd, ok2 := ParseByteRange(t.IndexRange)
 	if !ok1 || !ok2 {
@@ -183,7 +210,6 @@ func newDASHTrackState(t DASHTrack) (*dashTrackState, error) {
 	if iEnd-iStart+1 > dashMaxInitIndexBytes || xEnd-xStart+1 > dashMaxInitIndexBytes {
 		return nil, errors.New("init/index range too large")
 	}
-	t.URLs = urls
 	return &dashTrackState{
 		track:      t,
 		initStart:  iStart,
@@ -204,7 +230,13 @@ func (p *dashPlan) initTrack(ctx context.Context, ts *dashTrackState, parseInit 
 		indexBytes []byte
 		err        error
 	)
-	if combEnd-combStart+1 <= dashMaxInitIndexBytes && (combEnd-combStart) <= (ts.initEnd-ts.initStart)+(ts.indexEnd-ts.indexStart)+65536 {
+	if ts.findRanges {
+		if err := p.findInitIndex(ctx, ts); err != nil {
+			return err
+		}
+		initBytes = ts.cacheData[ts.initStart : ts.initEnd+1]
+		indexBytes = ts.cacheData[ts.indexStart : ts.indexEnd+1]
+	} else if combEnd-combStart+1 <= dashMaxInitIndexBytes && (combEnd-combStart) <= (ts.initEnd-ts.initStart)+(ts.indexEnd-ts.indexStart)+65536 {
 		buf, ferr := p.fetchRangeFailover(ctx, ts, combStart, combEnd)
 		if ferr != nil {
 			return ferr
@@ -229,6 +261,17 @@ func (p *dashPlan) initTrack(ctx context.Context, ts *dashTrackState, parseInit 
 		}
 	}
 
+	if len(ts.track.DecryptKey) > 0 {
+		plan, err := newFragmentedCENCPlan(p.client, ts.track.URLs[0], p.headers, ts.track.DecryptKey, initBytes, uint64(ts.initStart))
+		if err != nil {
+			return err
+		}
+		ts.cenc = plan
+		// initBytes is a slice of cacheData: one pass turns encv/enca back
+		// into the clear sample entry and sinf/pssh into free, in place.
+		plan.transformChunk(ts.cacheData, uint64(ts.cacheStart))
+	}
+
 	sidx, err := ParseSIDX(indexBytes, uint64(ts.indexStart))
 	if err != nil {
 		return err
@@ -249,7 +292,72 @@ func (p *dashPlan) initTrack(ctx context.Context, ts *dashTrackState, parseInit 
 	} else {
 		ts.videoRange = extractInitVideoRange(initBytes)
 		ts.audioChannels = extractInitAudioChannels(initBytes)
+		ts.hlsCodec = hlsCodec(ts.track.Codecs, initBytes)
 	}
+	return nil
+}
+
+// findInitIndex walks the top-level boxes at the head of a track whose
+// manifest gave no byte ranges (红果 DASH), sets the init (ftyp..moov) and
+// sidx ranges from them, and caches the head bytes covering both.
+func (p *dashPlan) findInitIndex(ctx context.Context, ts *dashTrackState) error {
+	buf, err := p.fetchPrefixFailover(ctx, ts, 0, dashHeadProbeBytes-1)
+	if err != nil {
+		return err
+	}
+	eof := len(buf) < dashHeadProbeBytes
+	grow := func(need int) error {
+		if need > dashMaxInitIndexBytes {
+			return fmt.Errorf("moov/sidx not within the first %d bytes", dashMaxInitIndexBytes)
+		}
+		for len(buf) < need {
+			if eof {
+				return io.ErrUnexpectedEOF
+			}
+			end := min(max(need, len(buf)+dashHeadProbeBytes), dashMaxInitIndexBytes)
+			more, err := p.fetchPrefixFailover(ctx, ts, int64(len(buf)), int64(end-1))
+			if err != nil {
+				return err
+			}
+			eof = len(buf)+len(more) < end
+			buf = append(buf, more...)
+		}
+		return nil
+	}
+
+	var moov, sidx *mp4Box
+	pos := 0
+	for moov == nil || sidx == nil {
+		if err := grow(pos + 8); err != nil {
+			return fmt.Errorf("media: DASH head has no moov+sidx: %w", err)
+		}
+		_ = grow(pos + 32) // room for a largesize or uuid header; a file may end sooner
+		box, err := parseBoxHeader(buf[pos:], uint64(pos), math.MaxInt64)
+		if err != nil {
+			return fmt.Errorf("media: DASH head box at %d: %w", pos, err)
+		}
+		switch box.typ {
+		case fourCC("moov"):
+			moov = &box
+		case fourCC("sidx"):
+			sidx = &box
+		case fourCC("moof"), fourCC("mdat"):
+			return errors.New("media: DASH track has media data before moov+sidx")
+		}
+		if box.end() > dashMaxInitIndexBytes {
+			return fmt.Errorf("media: DASH head box %q ends past %d bytes", string(box.typ[:]), dashMaxInitIndexBytes)
+		}
+		pos = int(box.end())
+	}
+	if err := grow(pos); err != nil {
+		return fmt.Errorf("media: read DASH moov+sidx: %w", err)
+	}
+	ts.initStart, ts.initEnd = 0, int64(moov.end())-1
+	ts.indexStart, ts.indexEnd = int64(sidx.offset), int64(sidx.end())-1
+	// Cache exactly the header boxes: bytes past them belong to the first
+	// fragment, which for a CENC track is decrypted only once its moof is known.
+	ts.cacheStart = 0
+	ts.cacheData = buf[:pos]
 	return nil
 }
 
@@ -294,7 +402,18 @@ func (ts *dashTrackState) setActiveURL(idx int) {
 	ts.mu.Unlock()
 }
 
+// fetchRangeFailover returns exactly bytes [start, end] of the track.
 func (p *dashPlan) fetchRangeFailover(ctx context.Context, ts *dashTrackState, start, end int64) ([]byte, error) {
+	return p.fetchUpstreamRange(ctx, ts, start, end, false)
+}
+
+// fetchPrefixFailover returns bytes [start, end] of the track, or fewer when
+// the file ends first.
+func (p *dashPlan) fetchPrefixFailover(ctx context.Context, ts *dashTrackState, start, end int64) ([]byte, error) {
+	return p.fetchUpstreamRange(ctx, ts, start, end, true)
+}
+
+func (p *dashPlan) fetchUpstreamRange(ctx context.Context, ts *dashTrackState, start, end int64, allowEOF bool) ([]byte, error) {
 	want := end - start + 1
 	if want <= 0 || want > dashMaxSubsegBytes {
 		return nil, fmt.Errorf("media: invalid DASH range %d-%d", start, end)
@@ -320,12 +439,14 @@ func (p *dashPlan) fetchRangeFailover(ctx context.Context, ts *dashTrackState, s
 			continue
 		}
 		if resp.StatusCode == http.StatusPartialContent {
-			if total, ok := parseContentRangeTotal(resp.Header.Get("Content-Range")); ok && total > 0 {
+			total, hasTotal := parseContentRangeTotal(resp.Header.Get("Content-Range"))
+			if hasTotal {
 				ts.setTotalSize(total)
 			}
 			body, rerr := io.ReadAll(io.LimitReader(resp.Body, want+1))
 			resp.Body.Close()
-			if rerr == nil && int64(len(body)) == want {
+			atEOF := allowEOF && hasTotal && len(body) > 0 && start+int64(len(body)) == total
+			if rerr == nil && (int64(len(body)) == want || atEOF) {
 				ts.setActiveURL(idx)
 				return body, nil
 			}
@@ -350,9 +471,12 @@ func (p *dashPlan) fetchRangeFailover(ctx context.Context, ts *dashTrackState, s
 			}
 			body, rerr := io.ReadAll(io.LimitReader(resp.Body, want))
 			resp.Body.Close()
-			if rerr == nil && int64(len(body)) == want {
+			if rerr == nil && (int64(len(body)) == want || (allowEOF && len(body) > 0)) {
 				ts.setActiveURL(idx)
 				return body, nil
+			}
+			if rerr == nil {
+				rerr = fmt.Errorf("media: short DASH body (%d/%d bytes)", len(body), want)
 			}
 			lastErr = rerr
 			continue
@@ -429,6 +553,11 @@ func (p *dashPlan) serveM4S(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 	}
 
+	if ts.cenc != nil {
+		p.serveDecryptedM4S(ctx, w, r, ts, defaultCT)
+		return
+	}
+
 	method := r.Method
 	if method != http.MethodHead {
 		method = http.MethodGet
@@ -489,6 +618,104 @@ func (p *dashPlan) serveM4S(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 }
 
+// serveDecryptedM4S answers a byte-range request on a CENC track with clear
+// fMP4 bytes, one sidx subsegment at a time so memory stays bounded.
+func (p *dashPlan) serveDecryptedM4S(ctx context.Context, w http.ResponseWriter, r *http.Request, ts *dashTrackState, contentType string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	total := ts.getTotalSize()
+	if total <= 0 {
+		total = estimatedTrackSize(ts)
+	}
+	start, end, partial, ok := parseSingleByteRange(r.Header.Get("Range"), total)
+	if !ok {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", total))
+		http.Error(w, "range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	var chunk []byte
+	if r.Method == http.MethodGet {
+		var err error
+		if chunk, err = p.decryptedChunk(ctx, ts, start, end); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+	w.Header().Set("Cache-Control", "no-store")
+	if partial {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, total))
+		w.WriteHeader(http.StatusPartialContent)
+	} else {
+		w.WriteHeader(http.StatusOK)
+	}
+	if r.Method == http.MethodHead {
+		return
+	}
+	for cur := start; ; {
+		if _, err := w.Write(chunk); err != nil {
+			return
+		}
+		cur += int64(len(chunk))
+		if cur > end {
+			return
+		}
+		var err error
+		if chunk, err = p.decryptedChunk(ctx, ts, cur, end); err != nil {
+			return // headers are out; the short body tells the player
+		}
+	}
+}
+
+// decryptedChunk returns clear bytes of ts starting at cur and ending at end
+// or at the end of the cached head, sidx subsegment or gap holding cur.
+func (p *dashPlan) decryptedChunk(ctx context.Context, ts *dashTrackState, cur, end int64) ([]byte, error) {
+	if cEnd := ts.cacheStart + int64(len(ts.cacheData)) - 1; cur >= ts.cacheStart && cur <= cEnd {
+		return ts.cacheData[cur-ts.cacheStart : min(end, cEnd)-ts.cacheStart+1], nil
+	}
+	refs := ts.sidx.Refs
+	i := sort.Search(len(refs), func(i int) bool { return int64(refs[i].Offset+refs[i].Size) > cur })
+	if i < len(refs) && int64(refs[i].Offset) <= cur {
+		// Always fetch from the subsegment start: its moof must be parsed
+		// before any of its mdat bytes can be decrypted. Players request
+		// whole subsegments, so this costs nothing in practice.
+		ref := refs[i]
+		buf, err := p.fetchSubsegment(ctx, ts, int64(ref.Offset), min(end, int64(ref.Offset+ref.Size)-1))
+		if err != nil {
+			return nil, err
+		}
+		return buf[cur-int64(ref.Offset):], nil
+	}
+	gapEnd := min(end, cur+dashMaxSubsegBytes-1)
+	if i < len(refs) {
+		gapEnd = min(gapEnd, int64(refs[i].Offset)-1)
+	}
+	buf, err := p.fetchRangeFailover(ctx, ts, cur, gapEnd)
+	if err != nil {
+		return nil, err
+	}
+	ts.cenc.transformChunk(buf, uint64(cur))
+	return buf, nil
+}
+
+// fetchSubsegment returns bytes [start, end] of ts, where start is a sidx
+// subsegment start, decrypted when the track is CENC protected.
+func (p *dashPlan) fetchSubsegment(ctx context.Context, ts *dashTrackState, start, end int64) ([]byte, error) {
+	buf, err := p.fetchRangeFailover(ctx, ts, start, end)
+	if err != nil || ts.cenc == nil {
+		return buf, err
+	}
+	if err := ts.cenc.parseFragments(ctx, buf, uint64(start)); err != nil {
+		return nil, err
+	}
+	ts.cenc.transformChunk(buf, uint64(start))
+	return buf, nil
+}
+
 func estimatedTrackSize(ts *dashTrackState) int64 {
 	total := ts.cacheStart + int64(len(ts.cacheData))
 	if ts.sidx != nil && len(ts.sidx.Refs) > 0 {
@@ -517,7 +744,7 @@ func (p *dashPlan) serveTSSegment(ctx context.Context, w http.ResponseWriter, r 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		raw, err := p.fetchRangeFailover(ctx, p.video, int64(vRef.Offset), int64(vRef.Offset+vRef.Size-1))
+		raw, err := p.fetchSubsegment(ctx, p.video, int64(vRef.Offset), int64(vRef.Offset+vRef.Size-1))
 		if err != nil {
 			vErr = err
 			return
@@ -615,7 +842,7 @@ func (p *dashPlan) getAudioSubsegment(ctx context.Context, refIdx int) ([]fMP4Sa
 	a.segMu.Unlock()
 
 	ref := a.sidx.Refs[refIdx]
-	raw, err := p.fetchRangeFailover(ctx, a, int64(ref.Offset), int64(ref.Offset+ref.Size-1))
+	raw, err := p.fetchSubsegment(ctx, a, int64(ref.Offset), int64(ref.Offset+ref.Size-1))
 	if err != nil {
 		return nil, err
 	}
@@ -649,15 +876,15 @@ func buildFMP4MasterPlaylist(v, a *dashTrackState) string {
 		bw = 2_000_000
 	}
 	var codecs []string
-	if c := strings.TrimSpace(v.track.Codecs); c != "" {
-		codecs = append(codecs, c)
+	if v.hlsCodec != "" {
+		codecs = append(codecs, v.hlsCodec)
 	}
 	if a != nil {
 		if a.track.Bandwidth > 0 {
 			bw += a.track.Bandwidth
 		}
-		if c := strings.TrimSpace(a.track.Codecs); c != "" {
-			codecs = append(codecs, c)
+		if a.hlsCodec != "" {
+			codecs = append(codecs, a.hlsCodec)
 		}
 		ch := a.audioChannels
 		if ch <= 0 {
@@ -690,6 +917,85 @@ func buildFMP4MasterPlaylist(v, a *dashTrackState) string {
 		b.WriteString(`,AUDIO="audio"`)
 	}
 	b.WriteString("\nvideo.m3u8\n")
+	return b.String()
+}
+
+// hlsCodec picks the CODECS entry for one track. A declared RFC 6381 string
+// ("avc1.64001f", "mp4a.40.2") is kept; a bare name such as 红果's
+// "bytevc1", or none, is replaced by the one the init segment describes.
+func hlsCodec(declared string, init []byte) string {
+	declared = strings.TrimSpace(declared)
+	if strings.Contains(declared, ".") {
+		return declared
+	}
+	if c := initCodecString(init); c != "" {
+		return c
+	}
+	return declared
+}
+
+// initCodecString derives the RFC 6381 codec string of an init segment's
+// first AVC, HEVC or AAC sample entry, or "".
+func initCodecString(init []byte) string {
+	entries, payload := findInitStsdEntries(init)
+	for _, e := range entries {
+		ep := e.payload(payload, 0)
+		typ := string(e.typ[:])
+		switch typ {
+		case "avc1", "avc3":
+			if c := sampleEntryChild(ep, 78, "avcC"); len(c) >= 4 {
+				return fmt.Sprintf("%s.%02x%02x%02x", typ, c[1], c[2], c[3])
+			}
+		case "hvc1", "hev1":
+			if c := sampleEntryChild(ep, 78, "hvcC"); len(c) >= 13 {
+				return typ + "." + hevcCodecSuffix(c)
+			}
+		case "mp4a":
+			if meta, err := ParseInitTrack(init); err == nil && meta.Codec == "aac" && meta.AudioObjectType > 0 {
+				return fmt.Sprintf("mp4a.40.%d", meta.AudioObjectType)
+			}
+		}
+	}
+	return ""
+}
+
+func sampleEntryChild(entry []byte, headerLen int, typ string) []byte {
+	if len(entry) < headerLen {
+		return nil
+	}
+	kids, err := parseBoxes(entry[headerLen:], 0)
+	if err != nil {
+		return nil
+	}
+	for _, k := range kids {
+		if k.typ == fourCC(typ) {
+			return k.payload(entry[headerLen:], 0)
+		}
+	}
+	return nil
+}
+
+// hevcCodecSuffix formats an hvcC record per ISO/IEC 14496-15 Annex E, e.g.
+// "1.6.L120.90": profile, reversed compatibility flags, tier+level, then the
+// constraint bytes without trailing zeros.
+func hevcCodecSuffix(c []byte) string {
+	var b strings.Builder
+	if space := c[1] >> 6; space > 0 {
+		b.WriteByte('A' + space - 1)
+	}
+	tier := "L"
+	if c[1]&0x20 != 0 {
+		tier = "H"
+	}
+	fmt.Fprintf(&b, "%d.%X.%s%d", c[1]&0x1f, bits.Reverse32(binary.BigEndian.Uint32(c[2:6])), tier, c[12])
+	cons := c[6:12]
+	n := len(cons)
+	for n > 0 && cons[n-1] == 0 {
+		n--
+	}
+	for _, x := range cons[:n] {
+		fmt.Fprintf(&b, ".%X", x)
+	}
 	return b.String()
 }
 

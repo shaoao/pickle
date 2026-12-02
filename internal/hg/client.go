@@ -2,6 +2,7 @@ package hg
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,57 +31,78 @@ const (
 	maxResponseBytes   = 8 << 20
 	maxImageBytes      = 16 << 20
 	maxEpisodePages    = 30
+	// maxContentTypes bounds the episode content-type hints; the map is
+	// dropped whole when it fills, as a lost hint only costs a retry.
+	maxContentTypes = 4096
 )
 
 var _ Service = (*Client)(nil)
 
 type Client struct {
-	mu                sync.RWMutex
-	cfg               Config
+	mu  sync.RWMutex
+	cfg Config
+	clientRuntime
+	commentOrigin   string
+	commentDeviceID string
+	commentIID      string
+
+	// contentTypes maps episode and series ids to their content type, as
+	// listings saw it, so playback can ask for a PUGC video under 1001.
+	contentTypes map[string]int
+	// fallbackBase is the playback fallback's API origin; tests point it
+	// at a local server.
+	fallbackBase string
+}
+
+// clientRuntime is what Reconfigure rebuilds from a Config.
+type clientRuntime struct {
 	profilePath       string
 	remoteProfilePath string
-	sdk               *sdk.Client
-	remoteSDK         *sdk.Client
-	imgClient         *http.Client
-	commentClient     *http.Client
-	mediaClient       *http.Client
-	commentOrigin     string
-	commentDeviceID   string
-	commentIID        string
+	// profiles is the local SDK's device store, so the playback fallback
+	// signs as the device the SDK registered, on disk or in memory.
+	profiles      sdk.ProfileStore
+	sdk            *sdk.Client
+	remoteSDK      *sdk.Client
+	imgClient      *http.Client
+	commentClient  *http.Client
+	mediaClient    *http.Client
+	fallbackClient *http.Client
 }
 
 func New(cfg Config) (*Client, error) {
-	sc, remoteSC, imgClient, commentClient, mediaClient, pPath, rPath, err := buildRuntime(cfg)
+	rt, err := buildRuntime(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{
-		cfg:               cfg,
-		profilePath:       pPath,
-		remoteProfilePath: rPath,
-		sdk:               sc,
-		remoteSDK:         remoteSC,
-		imgClient:         imgClient,
-		commentClient:     commentClient,
-		mediaClient:       mediaClient,
-		commentOrigin:     defaultCommentOrigin,
-	}, nil
+	return &Client{cfg: cfg, clientRuntime: rt, commentOrigin: defaultCommentOrigin}, nil
+}
+
+func (c *Client) noteContentType(id string, contentType int) {
+	if id == "" || contentType <= 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.contentTypes == nil || len(c.contentTypes) >= maxContentTypes {
+		c.contentTypes = make(map[string]int)
+	}
+	c.contentTypes[id] = contentType
+	c.mu.Unlock()
+}
+
+func (c *Client) contentType(id string) int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.contentTypes[id]
 }
 
 func (c *Client) Reconfigure(cfg Config) error {
-	sc, remoteSC, imgClient, commentClient, mediaClient, pPath, rPath, err := buildRuntime(cfg)
+	rt, err := buildRuntime(cfg)
 	if err != nil {
 		return err
 	}
 	c.mu.Lock()
 	c.cfg = cfg
-	c.profilePath = pPath
-	c.remoteProfilePath = rPath
-	c.sdk = sc
-	c.remoteSDK = remoteSC
-	c.imgClient = imgClient
-	c.commentClient = commentClient
-	c.mediaClient = mediaClient
+	c.clientRuntime = rt
 	if c.commentOrigin == "" {
 		c.commentOrigin = defaultCommentOrigin
 	}
@@ -118,14 +140,11 @@ func (c *Client) MediaClient() *http.Client {
 	return hc
 }
 
-func buildRuntime(cfg Config) (*sdk.Client, *sdk.Client, *http.Client, *http.Client, *http.Client, string, string, error) {
+func buildRuntime(cfg Config) (clientRuntime, error) {
 	signerURL := strings.TrimSpace(cfg.SignerURL)
 	signerToken := strings.TrimSpace(cfg.SignerToken)
 	localPath, remotePath := resolveProfilePaths(cfg)
-
-	newStore := func(p string) sdk.ProfileStore {
-		return newProfileStore(p)
-	}
+	localStore := newProfileStore(localPath)
 
 	var transport sdk.Transport
 	if cfg.Direct {
@@ -136,31 +155,38 @@ func buildRuntime(cfg Config) (*sdk.Client, *sdk.Client, *http.Client, *http.Cli
 
 	localSC, err := sdk.NewClient(sdk.Options{
 		Transport:     transport,
-		ProfileStore:  newStore(localPath),
+		ProfileStore:  localStore,
 		RetryAttempts: 2,
 	})
 	if err != nil {
-		return nil, nil, nil, nil, nil, "", "", err
+		return clientRuntime{}, err
 	}
 
 	var remoteSC *sdk.Client
 	if signerURL != "" {
 		remoteSC, err = sdk.NewClient(sdk.Options{
 			Transport:     transport,
-			ProfileStore:  newStore(remotePath),
+			ProfileStore:  newProfileStore(remotePath),
 			SignerURL:     signerURL,
 			SignerToken:   signerToken,
 			RetryAttempts: 2,
 		})
 		if err != nil {
-			return nil, nil, nil, nil, nil, "", "", err
+			return clientRuntime{}, err
 		}
 	}
 
-	imgClient := newImageHTTPClient(cfg.Direct)
-	commentClient := newCommentHTTPClient(cfg.Direct)
-	mediaClient := newMediaHTTPClient(cfg.Direct)
-	return localSC, remoteSC, imgClient, commentClient, mediaClient, localPath, remotePath, nil
+	return clientRuntime{
+		profilePath:       localPath,
+		remoteProfilePath: remotePath,
+		profiles:          localStore,
+		sdk:               localSC,
+		remoteSDK:         remoteSC,
+		imgClient:         newImageHTTPClient(cfg.Direct),
+		commentClient:     newCommentHTTPClient(cfg.Direct),
+		mediaClient:       newMediaHTTPClient(cfg.Direct),
+		fallbackClient:    newFallbackHTTPClient(cfg.Direct),
+	}, nil
 }
 
 func resolveProfilePaths(cfg Config) (localPath, remotePath string) {
@@ -232,6 +258,17 @@ func newImageHTTPClient(direct bool) *http.Client {
 	}
 	return &http.Client{
 		Timeout:   15 * time.Second,
+		Transport: tr,
+	}
+}
+
+func newFallbackHTTPClient(direct bool) *http.Client {
+	tr := cloneDefaultHTTPTransport()
+	if direct {
+		tr.Proxy = nil
+	}
+	return &http.Client{
+		Timeout:   20 * time.Second,
 		Transport: tr,
 	}
 }
@@ -444,7 +481,27 @@ func (c *Client) GetSeries(ctx context.Context, seriesID string) (Series, error)
 	if err != nil {
 		return Series{}, err
 	}
-	return mapSeriesDetail(series), nil
+	s := mapSeriesDetail(series)
+	c.noteContentType(s.ID, s.ContentType)
+	return s, nil
+}
+
+// GetSeriesBatch loads several series at once, those found in the order of
+// seriesIDs.
+func (c *Client) GetSeriesBatch(ctx context.Context, seriesIDs []string) ([]Series, error) {
+	details, err := c.sdkClient().GetSeriesBatch(ctx, seriesIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Series, 0, len(details))
+	for _, d := range details {
+		if d.Series != nil {
+			s := mapSeriesDetail(d.Series)
+			c.noteContentType(s.ID, s.ContentType)
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 func (c *Client) ListEpisodes(ctx context.Context, seriesID string) ([]Episode, error) {
@@ -485,12 +542,15 @@ func (c *Client) ListEpisodes(ctx context.Context, seriesID string) ([]Episode, 
 			if title == "" {
 				title = fmt.Sprintf("第%d集", idx)
 			}
+			ct := cmp.Or(int(ep.ContentType), c.contentType(seriesID))
+			c.noteContentType(ep.ID, ct)
 			out = append(out, Episode{
-				ID:       ep.ID,
-				Index:    idx,
-				Title:    title,
-				Duration: ep.Duration,
-				CoverURL: ep.CoverURL,
+				ID:          ep.ID,
+				Index:       idx,
+				Title:       title,
+				Duration:    ep.Duration,
+				CoverURL:    ep.CoverURL,
+				ContentType: ct,
 			})
 		}
 		if !page.HasMore || page.Cursor == "" || page.Cursor == cursor {
@@ -630,7 +690,35 @@ func resolvePlaybackWith(ctx context.Context, sc *sdk.Client, episodeID string) 
 
 const maxLocalBudgetWithRemote = 10 * time.Second
 
+// ResolvePlayback asks the SDK first, which requests every episode as a
+// motion comic (1004). Content of another type answers that with
+// ErrContentUnavailable, so it is retried on the anonymous fallback under its
+// own type. A known PUGC video goes to the fallback first and skips the
+// certain miss.
 func (c *Client) ResolvePlayback(ctx context.Context, episodeID string) (Playback, error) {
+	ct := c.contentType(episodeID)
+	if ct == ContentTypePUGC {
+		if pb, err := c.resolveFallbackPlayback(ctx, episodeID, ct); err == nil {
+			return pb, nil
+		}
+		if ctx.Err() != nil {
+			return Playback{}, ctx.Err()
+		}
+	}
+	pb, err := c.resolveSDKPlayback(ctx, episodeID)
+	if err == nil || !errors.Is(err, sdk.ErrContentUnavailable) || ct == ContentTypePUGC {
+		return pb, err
+	}
+	if fpb, ferr := c.resolveFallbackPlayback(ctx, episodeID, ct); ferr == nil {
+		return fpb, nil
+	}
+	if ctx.Err() != nil {
+		return Playback{}, ctx.Err()
+	}
+	return Playback{}, err
+}
+
+func (c *Client) resolveSDKPlayback(ctx context.Context, episodeID string) (Playback, error) {
 	localSC, remoteSC := c.playbackClients()
 	localCtx := ctx
 	var localCancel context.CancelFunc
@@ -800,6 +888,7 @@ func mapSeriesDetail(m *model.Series) Series {
 		EpisodeCount:  m.EpisodeCount,
 		Finished:      finished,
 		ReleaseStatus: releaseStatus,
+		ContentType:   int(m.ContentType),
 	}
 
 	var actors []string
@@ -1039,6 +1128,7 @@ func mapNewReleasePage(page *model.NewReleasePage, reqDate string) NewReleasePag
 			EpisodeCount:  nr.EpisodeCount,
 			ReleaseStatus: releaseStatus,
 			Tags:          compactStrings(nr.Categories),
+			PublishAt:     nr.PublishAt,
 		})
 	}
 	return NewReleasePage{

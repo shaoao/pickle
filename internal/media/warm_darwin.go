@@ -24,6 +24,9 @@ type WarmVideo struct {
 	err      error
 	closed   bool
 	opened   bool
+
+	loudness StreamOptions // its Loudness and LoudnessNorm, for the Live opened
+	probe    *segmentProbe
 }
 
 func PreloadVideo(url string, headers map[string]string) *WarmVideo {
@@ -44,17 +47,24 @@ func PreloadStream(ctx context.Context, source string, opts StreamOptions) *Warm
 	if source == "" {
 		return nil
 	}
+	loudness := StreamOptions{Loudness: opts.Loudness, LoudnessNorm: opts.LoudnessNorm}
 	if len(opts.DecryptKey) == 0 && opts.Client == nil {
-		return PreloadVideo(source, opts.Headers)
+		w := PreloadVideo(source, opts.Headers)
+		if w != nil {
+			w.loudness = loudness
+		}
+		return w
 	}
 	if len(opts.DecryptKey) != 0 && len(opts.DecryptKey) != 16 {
 		return nil
 	}
 	wctx, cancel := context.WithCancel(ctx)
 	w := &WarmVideo{
-		looped: true,
-		done:   make(chan struct{}),
-		cancel: cancel,
+		looped:   true,
+		done:     make(chan struct{}),
+		cancel:   cancel,
+		loudness: loudness,
+		probe:    &segmentProbe{},
 	}
 	var hdrCopy map[string]string
 	if len(opts.Headers) > 0 {
@@ -66,7 +76,7 @@ func PreloadStream(ctx context.Context, source string, opts StreamOptions) *Warm
 	keyCopy := append([]byte(nil), opts.DecryptKey...)
 	go func() {
 		defer close(w.done)
-		pu, rel, rerr := localProxy.registerOptions(wctx, source, StreamOptions{Headers: hdrCopy, DecryptKey: keyCopy, Client: opts.Client}, true)
+		pu, rel, rerr := localProxy.registerOptions(wctx, source, StreamOptions{Headers: hdrCopy, DecryptKey: keyCopy, Client: opts.Client, onSegmentAudio: w.probe.feed}, true)
 		w.mu.Lock()
 		if w.closed {
 			w.mu.Unlock()
@@ -121,6 +131,8 @@ func (w *WarmVideo) OpenContext(ctx context.Context, native bool) (*Live, error)
 			return nil, err
 		}
 		l.release = rel
+		l.setLoudness(w.loudness, urlExt(pu, "") == ".m3u8")
+		w.probe.attach(l)
 		return l, nil
 	}
 	defer autorelease()()
@@ -133,7 +145,11 @@ func (w *WarmVideo) OpenContext(ctx context.Context, native bool) (*Live, error)
 	if status := objc.Send[int](asset, sel("statusOfValueForKey:error:"), nsString("tracks"), uintptr(0)); status >= 3 {
 		return nil, errors.New("media: video preload failed")
 	}
-	return openAsset(asset, true, !native)
+	l, err := openAsset(asset, true, !native)
+	if err == nil {
+		l.setLoudness(w.loudness, false)
+	}
+	return l, err
 }
 
 func (w *WarmVideo) Close() {
